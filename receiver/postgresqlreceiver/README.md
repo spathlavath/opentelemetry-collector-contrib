@@ -31,6 +31,10 @@ grant to report values for other sessions. Without it, PostgreSQL hides those va
 backend except the collector's own connection; the default `postgresql.backends` total per database
 is unaffected.
 
+The `postgresql.wal.file.count` and `postgresql.wal.file.size` metrics need `pg_monitor`;
+`pg_read_all_stats` alone is not enough. Without it, those two metrics are not collected and the
+scrape reports an error.
+
 ```sql
 GRANT pg_monitor TO otelu;
 ```

@@ -1911,6 +1911,46 @@ func (ms *PostgresqlWalDelayMetricConfig) Validate() error {
 	return nil
 }
 
+// PostgresqlWalFileCountMetricConfig provides config for the postgresql.wal.file.count metric.
+type PostgresqlWalFileCountMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlWalFileCountMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+// PostgresqlWalFileSizeMetricConfig provides config for the postgresql.wal.file.size metric.
+type PostgresqlWalFileSizeMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlWalFileSizeMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
 // PostgresqlWalLagMetricAttributeKey specifies the key of an attribute for the postgresql.wal.lag metric.
 type PostgresqlWalLagMetricAttributeKey string
 
@@ -2004,6 +2044,8 @@ type MetricsConfig struct {
 	PostgresqlVectorSearchRowsReturned PostgresqlVectorSearchRowsReturnedMetricConfig `mapstructure:"postgresql.vector.search.rows_returned"`
 	PostgresqlWalAge                   PostgresqlWalAgeMetricConfig                   `mapstructure:"postgresql.wal.age"`
 	PostgresqlWalDelay                 PostgresqlWalDelayMetricConfig                 `mapstructure:"postgresql.wal.delay"`
+	PostgresqlWalFileCount             PostgresqlWalFileCountMetricConfig             `mapstructure:"postgresql.wal.file.count"`
+	PostgresqlWalFileSize              PostgresqlWalFileSizeMetricConfig              `mapstructure:"postgresql.wal.file.size"`
 	PostgresqlWalLag                   PostgresqlWalLagMetricConfig                   `mapstructure:"postgresql.wal.lag"`
 }
 
@@ -2208,6 +2250,12 @@ func DefaultMetricsConfig() MetricsConfig {
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategyAvg,
 			EnabledAttributes:   []PostgresqlWalDelayMetricAttributeKey{PostgresqlWalDelayMetricAttributeKeyWalOperationLag, PostgresqlWalDelayMetricAttributeKeyReplicationClient},
+		},
+		PostgresqlWalFileCount: PostgresqlWalFileCountMetricConfig{
+			Enabled: false,
+		},
+		PostgresqlWalFileSize: PostgresqlWalFileSizeMetricConfig{
+			Enabled: false,
 		},
 		PostgresqlWalLag: PostgresqlWalLagMetricConfig{
 			Enabled:             true,

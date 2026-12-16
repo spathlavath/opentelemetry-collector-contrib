@@ -809,6 +809,24 @@ metrics:
       value_type: double
     extended_documentation: |
       This metric requires WAL to be enabled with at least one replica.
+  postgresql.wal.file.count:
+    description: The number of WAL segment files in the WAL directory.
+    extended_documentation: |
+      Requires the `pg_monitor` role.
+    stability: development
+    enabled: false
+    unit: "{file}"
+    gauge:
+      value_type: int
+  postgresql.wal.file.size:
+    description: The total size of the WAL segment files in the WAL directory.
+    extended_documentation: |
+      Requires the `pg_monitor` role.
+    stability: development
+    enabled: false
+    unit: By
+    gauge:
+      value_type: int
   postgresql.wal.lag:
     attributes: [wal_operation_lag, replication_client]
     description: Time between flushing recent WAL locally and receiving notification that the standby server has completed an operation with it.

@@ -70,6 +70,7 @@ type client interface {
 	getReplicationStats(ctx context.Context) ([]replicationStats, error)
 	getLatestWalAgeSeconds(ctx context.Context) (int64, error)
 	getMaxConnections(ctx context.Context) (int64, error)
+	getWalFileStats(ctx context.Context) (walFileStats, error)
 	getIndexStats(ctx context.Context, database string) (map[indexIdentifer]indexStat, error)
 	getFunctionStats(ctx context.Context, database string) (map[functionIdentifer]functionStat, error)
 	getVectorSearchStats(ctx context.Context) ([]vectorSearchStat, error)
@@ -1344,6 +1345,20 @@ func (c *postgreSQLClient) getMaxConnections(ctx context.Context) (int64, error)
 	var maxConns int64
 	err := row.Scan(&maxConns)
 	return maxConns, err
+}
+
+type walFileStats struct {
+	count     int64
+	sizeBytes int64
+}
+
+func (c *postgreSQLClient) getWalFileStats(ctx context.Context) (walFileStats, error) {
+	query := `SELECT count(*), coalesce(sum(size), 0)::bigint FROM pg_ls_waldir()`
+	var s walFileStats
+	if err := c.client.QueryRowContext(ctx, query).Scan(&s.count, &s.sizeBytes); err != nil {
+		return walFileStats{}, fmt.Errorf("unable to query the WAL files: %w", err)
+	}
+	return s, nil
 }
 
 type replicationStats struct {

@@ -650,6 +650,26 @@ This metric requires WAL to be enabled with at least one replica.
 | operation | The operation which is responsible for the lag. | Str: ``flush``, ``replay``, ``write`` | Recommended | - |
 | replication_client | The IP address of the client connected to this backend. If this field is "unix", it indicates either that the client is connected via a Unix socket. | Any Str | Recommended | - |
 
+### postgresql.wal.file.count
+
+The number of WAL segment files in the WAL directory.
+
+Requires the `pg_monitor` role.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| {file} | Gauge | Int | Development |
+
+### postgresql.wal.file.size
+
+The total size of the WAL segment files in the WAL directory.
+
+Requires the `pg_monitor` role.
+
+| Unit | Metric Type | Value Type | Stability |
+| ---- | ----------- | ---------- | --------- |
+| By | Gauge | Int | Development |
+
 ## Default Events
 
 The following events are emitted by default. Each of them can be disabled by applying the following configuration:

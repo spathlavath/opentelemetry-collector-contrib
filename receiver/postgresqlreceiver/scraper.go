@@ -302,6 +302,7 @@ func (p *postgreSQLScraper) scrape(ctx context.Context) (pmetric.Metrics, error)
 	p.collectWalAge(ctx, now, listClient, &errs)
 	p.collectReplicationStats(ctx, now, listClient, &errs)
 	p.collectMaxConnections(ctx, now, listClient, &errs)
+	p.collectWalFileStats(ctx, now, listClient, &errs)
 	p.collectServerScopedLocks(ctx, now, listClient, &errs)
 
 	if p.useOTelSemconv {
@@ -1228,6 +1229,31 @@ func (p *postgreSQLScraper) collectMaxConnections(
 		return
 	}
 	p.mb.RecordPostgresqlConnectionMaxDataPoint(now, mc)
+}
+
+func (p *postgreSQLScraper) walFileMetricsEnabled() bool {
+	m := p.config.MetricsBuilderConfig.Metrics
+	return m.PostgresqlWalFileCount.Enabled ||
+		m.PostgresqlWalFileSize.Enabled
+}
+
+func (p *postgreSQLScraper) collectWalFileStats(
+	ctx context.Context,
+	now pcommon.Timestamp,
+	client client,
+	errs *errsMux,
+) {
+	if !p.walFileMetricsEnabled() {
+		return
+	}
+
+	stats, err := client.getWalFileStats(ctx)
+	if err != nil {
+		errs.addPartial(err)
+		return
+	}
+	p.mb.RecordPostgresqlWalFileCountDataPoint(now, stats.count)
+	p.mb.RecordPostgresqlWalFileSizeDataPoint(now, stats.sizeBytes)
 }
 
 // wal.delay/wal.lag naming depends on a feature gate; both are checked here.

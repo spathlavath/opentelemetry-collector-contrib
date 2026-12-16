@@ -22,6 +22,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -2832,6 +2833,11 @@ func (m *mockClient) getMaxConnections(ctx context.Context) (int64, error) {
 	return args.Get(0).(int64), args.Error(1)
 }
 
+func (m *mockClient) getWalFileStats(ctx context.Context) (walFileStats, error) {
+	args := m.Called(ctx)
+	return args.Get(0).(walFileStats), args.Error(1)
+}
+
 func (m *mockClient) getLatestWalAgeSeconds(ctx context.Context) (int64, error) {
 	args := m.Called(ctx)
 	return args.Get(0).(int64), args.Error(1)
@@ -3261,6 +3267,14 @@ func TestScraperSkipsServerWideQueriesForDisabledMetrics(t *testing.T) {
 			mockMethod:     "getMaxConnections",
 		},
 		{
+			name: "getWalFileStats skipped when both WAL file metrics are disabled",
+			disableMetrics: func(cfg *Config) {
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalFileCount.Enabled = false
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalFileSize.Enabled = false
+			},
+			mockMethod: "getWalFileStats",
+		},
+		{
 			name: "getReplicationStats skipped when data_delay and both wal lag metrics are disabled",
 			disableMetrics: func(cfg *Config) {
 				cfg.MetricsBuilderConfig.Metrics.PostgresqlReplicationDataDelay.Enabled = false
@@ -3432,6 +3446,9 @@ var queryGuards = []queryGuard{
 	{"functionCallsMetricsEnabled", (*postgreSQLScraper).functionCallsMetricsEnabled, []string{"PostgresqlFunctionCalls"}},
 	{"databaseLocksMetricsEnabled", (*postgreSQLScraper).databaseLocksMetricsEnabled, []string{"PostgresqlDatabaseLocks"}},
 	{"maxConnectionsMetricsEnabled", (*postgreSQLScraper).maxConnectionsMetricsEnabled, []string{"PostgresqlConnectionMax"}},
+	{"walFileMetricsEnabled", (*postgreSQLScraper).walFileMetricsEnabled, []string{
+		"PostgresqlWalFileCount", "PostgresqlWalFileSize",
+	}},
 	{"walAgeMetricsEnabled", (*postgreSQLScraper).walAgeMetricsEnabled, []string{"PostgresqlWalAge"}},
 	{"databaseStatsMetricsEnabled", (*postgreSQLScraper).databaseStatsMetricsEnabled, []string{
 		"PostgresqlCommits", "PostgresqlRollbacks", "PostgresqlDeadlocks",
@@ -3949,4 +3966,222 @@ func TestServerEndpointUnresolvedOmitsAttributes(t *testing.T) {
 
 	_, ok = res.Attributes().Get("server.port")
 	assert.False(t, ok)
+}
+
+func newWalTestScraper(t *testing.T, enable func(*metadata.MetricsConfig)) *postgreSQLScraper {
+	t.Helper()
+	cfg := createDefaultConfig().(*Config)
+	enable(&cfg.MetricsBuilderConfig.Metrics)
+	scraper, err := newPostgreSQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, newDefaultClientFactory(cfg), newCache(1), newTTLCache[string](1, time.Second))
+	require.NoError(t, err)
+	return scraper
+}
+
+// emittedWalPoints returns the emitted metric names mapped to their data point value.
+func emittedWalPoints(t *testing.T, scraper *postgreSQLScraper) map[string]float64 {
+	t.Helper()
+	got := map[string]float64{}
+	rms := scraper.mb.Emit().ResourceMetrics()
+	if rms.Len() == 0 {
+		return got
+	}
+	sms := rms.At(0).ScopeMetrics().At(0).Metrics()
+	for i := range sms.Len() {
+		m := sms.At(i)
+		var dps pmetric.NumberDataPointSlice
+		switch m.Type() {
+		case pmetric.MetricTypeGauge:
+			dps = m.Gauge().DataPoints()
+		case pmetric.MetricTypeSum:
+			dps = m.Sum().DataPoints()
+		default:
+			t.Fatalf("unexpected metric type %v", m.Type())
+		}
+		for j := range dps.Len() {
+			dp := dps.At(j)
+			got[m.Name()] = max(dp.DoubleValue(), float64(dp.IntValue()))
+		}
+	}
+	return got
+}
+
+func TestCollectWalFileStats(t *testing.T) {
+	c := new(mockClient)
+	c.On("getWalFileStats", mock.Anything).Return(walFileStats{count: 4, sizeBytes: 67108864}, nil)
+	scraper := newWalTestScraper(t, func(m *metadata.MetricsConfig) {
+		m.PostgresqlWalFileCount.Enabled = true
+		m.PostgresqlWalFileSize.Enabled = true
+	})
+
+	var errs errsMux
+	scraper.collectWalFileStats(t.Context(), pcommon.NewTimestampFromTime(time.Now()), c, &errs)
+	require.NoError(t, errs.combine())
+	assert.Equal(t, map[string]float64{
+		"postgresql.wal.file.count": 4,
+		"postgresql.wal.file.size":  67108864,
+	}, emittedWalPoints(t, scraper))
+}
+
+func TestCollectWalFileStatsError(t *testing.T) {
+	c := new(mockClient)
+	c.On("getWalFileStats", mock.Anything).Return(walFileStats{}, errors.New("permission denied"))
+	scraper := newWalTestScraper(t, func(m *metadata.MetricsConfig) { m.PostgresqlWalFileCount.Enabled = true })
+
+	var errs errsMux
+	scraper.collectWalFileStats(t.Context(), pcommon.NewTimestampFromTime(time.Now()), c, &errs)
+	require.True(t, scrapererror.IsPartialScrapeError(errs.combine()))
+	assert.Empty(t, emittedWalPoints(t, scraper))
+}
+
+func TestGetWalFileStats(t *testing.T) {
+	db, mockDB, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
+	require.NoError(t, err)
+	defer db.Close()
+	c := &postgreSQLClient{client: db}
+
+	mockDB.ExpectQuery(`SELECT count\(\*\), coalesce\(sum\(size\), 0\)::bigint FROM pg_ls_waldir\(\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"count", "size"}).AddRow(3, 50331648))
+	stats, err := c.getWalFileStats(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, walFileStats{count: 3, sizeBytes: 50331648}, stats)
+
+	mockDB.ExpectQuery("pg_ls_waldir").WillReturnError(errors.New("permission denied for function pg_ls_waldir"))
+	stats, err = c.getWalFileStats(t.Context())
+	require.ErrorContains(t, err, "unable to query the WAL files")
+	assert.Equal(t, walFileStats{}, stats)
+
+	mockDB.ExpectQuery("pg_ls_waldir").WillReturnRows(sqlmock.NewRows([]string{"count", "size"}).AddRow("x", 1))
+	_, err = c.getWalFileStats(t.Context())
+	require.ErrorContains(t, err, "unable to query the WAL files")
+	require.NoError(t, mockDB.ExpectationsWereMet())
+}
+
+func metricNames(md pmetric.Metrics) map[string]bool {
+	names := map[string]bool{}
+	for i := range md.ResourceMetrics().Len() {
+		sms := md.ResourceMetrics().At(i).ScopeMetrics()
+		for j := range sms.Len() {
+			for k := range sms.At(j).Metrics().Len() {
+				names[sms.At(j).Metrics().At(k).Name()] = true
+			}
+		}
+	}
+	return names
+}
+
+// TestScraperWalFileMetrics runs the whole scrape with the WAL file metrics enabled and
+// checks what is emitted when the query succeeds or fails.
+func TestScraperWalFileMetrics(t *testing.T) {
+	filesEmitted := []string{"postgresql.wal.file.count", "postgresql.wal.file.size"}
+
+	tests := []struct {
+		name        string
+		files       walFileStats
+		filesErr    error
+		wantEmitted []string
+		wantAbsent  []string
+		wantErrors  []string
+	}{
+		{
+			name:        "query succeeding",
+			files:       walFileStats{count: 2, sizeBytes: 33554432},
+			wantEmitted: filesEmitted,
+		},
+		{
+			name:        "empty WAL directory",
+			files:       walFileStats{},
+			wantEmitted: filesEmitted,
+		},
+		{
+			name:        "missing grant emits no WAL file metric but keeps the rest",
+			filesErr:    errors.New("unable to query the WAL files: permission denied for function pg_ls_waldir"),
+			wantEmitted: []string{"postgresql.database.count"},
+			wantAbsent:  filesEmitted,
+			wantErrors:  []string{"unable to query the WAL files", "permission denied for function pg_ls_waldir"},
+		},
+		{
+			name:        "function not available",
+			filesErr:    errors.New("unable to query the WAL files: function pg_ls_waldir() does not exist"),
+			wantEmitted: []string{"postgresql.database.count"},
+			wantAbsent:  filesEmitted,
+			wantErrors:  []string{"unable to query the WAL files"},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			factory := new(mockClientFactory)
+			factory.initMocks([]string{"otel"})
+			listClientAny, err := factory.getClient(t.Context(), defaultPostgreSQLDatabase)
+			require.NoError(t, err)
+			listClient := listClientAny.(*mockClient)
+			listClient.On("getWalFileStats", mock.Anything).Return(tc.files, tc.filesErr)
+
+			cfg := createDefaultConfig().(*Config)
+			cfg.Databases = []string{"otel"}
+			cfg.MetricsBuilderConfig.Metrics.PostgresqlWalFileCount.Enabled = true
+			cfg.MetricsBuilderConfig.Metrics.PostgresqlWalFileSize.Enabled = true
+
+			scraper, err := newPostgreSQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, factory, newCache(1), newTTLCache[string](1, time.Second))
+			require.NoError(t, err)
+
+			md, err := scraper.scrape(t.Context())
+			if len(tc.wantErrors) > 0 {
+				require.True(t, scrapererror.IsPartialScrapeError(err), "expected a partial scrape error, got %v", err)
+				for _, want := range tc.wantErrors {
+					assert.ErrorContains(t, err, want)
+				}
+			} else {
+				require.NoError(t, err)
+			}
+
+			got := metricNames(md)
+			for _, name := range tc.wantEmitted {
+				assert.True(t, got[name], "expected %s to be emitted", name)
+			}
+			for _, name := range tc.wantAbsent {
+				assert.False(t, got[name], "expected %s not to be emitted", name)
+			}
+		})
+	}
+}
+
+// TestGetWalFileStatsErrors covers the ways the WAL file query can fail, such as a
+// missing grant or a managed service that does not provide the function.
+func TestGetWalFileStatsErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{"missing grant", &pq.Error{Code: "42501", Message: "permission denied for function pg_ls_waldir"}},
+		{"function not available", &pq.Error{Code: "42883", Message: "function pg_ls_waldir() does not exist"}},
+		{"feature not supported", &pq.Error{Code: "0A000", Message: "feature not supported"}},
+		{"connection lost", errors.New("read tcp 127.0.0.1:5432: connection reset by peer")},
+		{"plain error", errors.New("boom")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mockDB, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			c := &postgreSQLClient{client: db}
+
+			mockDB.ExpectQuery("pg_ls_waldir").WillReturnError(tc.err)
+			stats, err := c.getWalFileStats(t.Context())
+			require.ErrorContains(t, err, "unable to query the WAL files")
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, walFileStats{}, stats)
+		})
+	}
+}
+
+func TestGetWalFileStatsEmptyDirectory(t *testing.T) {
+	db, mockDB, err := sqlmock.New()
+	require.NoError(t, err)
+	defer db.Close()
+	c := &postgreSQLClient{client: db}
+
+	mockDB.ExpectQuery("pg_ls_waldir").WillReturnRows(sqlmock.NewRows([]string{"count", "size"}).AddRow(0, 0))
+	stats, err := c.getWalFileStats(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, walFileStats{}, stats)
 }

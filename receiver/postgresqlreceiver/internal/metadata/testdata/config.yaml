@@ -122,6 +122,10 @@ all_set:
     postgresql.wal.delay:
       enabled: true
       attributes: ["operation","replication_client"]
+    postgresql.wal.file.count:
+      enabled: true
+    postgresql.wal.file.size:
+      enabled: true
     postgresql.wal.lag:
       enabled: true
       attributes: ["operation","replication_client"]
@@ -276,6 +280,10 @@ reaggregate_set:
     postgresql.wal.delay:
       enabled: true
       attributes: []
+    postgresql.wal.file.count:
+      enabled: true
+    postgresql.wal.file.size:
+      enabled: true
     postgresql.wal.lag:
       enabled: true
       attributes: []
@@ -430,6 +438,10 @@ none_set:
     postgresql.wal.delay:
       enabled: false
       attributes: ["operation","replication_client"]
+    postgresql.wal.file.count:
+      enabled: false
+    postgresql.wal.file.size:
+      enabled: false
     postgresql.wal.lag:
       enabled: false
       attributes: ["operation","replication_client"]

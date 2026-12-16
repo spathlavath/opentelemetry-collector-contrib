@@ -461,6 +461,12 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordPostgresqlWalDelayDataPoint(ts+1, 3, AttributeWalOperationLagReplay, "replication_client-val-2")
 				assert.Equal(t, 2, mb.metricPostgresqlWalDelay.data.Gauge().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalFileCountDataPoint(ts, 1)
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalFileSizeDataPoint(ts, 1)
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordPostgresqlWalLagDataPoint(ts, 1, AttributeWalOperationLagFlush, "replication_client-val")
@@ -2418,6 +2424,30 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok = dp.Attributes().Get("replication_client")
 						assert.False(t, ok)
 					}
+				case "postgresql.wal.file.count":
+					assert.False(t, validatedMetrics["postgresql.wal.file.count"], "Found a duplicate in the metrics slice: postgresql.wal.file.count")
+					validatedMetrics["postgresql.wal.file.count"] = true
+					assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+					assert.Equal(t, "The number of WAL segment files in the WAL directory.", mi.Description())
+					assert.Equal(t, "{file}", mi.Unit())
+					dp := mi.Gauge().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
+				case "postgresql.wal.file.size":
+					assert.False(t, validatedMetrics["postgresql.wal.file.size"], "Found a duplicate in the metrics slice: postgresql.wal.file.size")
+					validatedMetrics["postgresql.wal.file.size"] = true
+					assert.Equal(t, pmetric.MetricTypeGauge, mi.Type())
+					assert.Equal(t, 1, mi.Gauge().DataPoints().Len())
+					assert.Equal(t, "The total size of the WAL segment files in the WAL directory.", mi.Description())
+					assert.Equal(t, "By", mi.Unit())
+					dp := mi.Gauge().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "postgresql.wal.lag":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["postgresql.wal.lag"], "Found a duplicate in the metrics slice: postgresql.wal.lag")

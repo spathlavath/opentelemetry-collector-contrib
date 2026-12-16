@@ -522,6 +522,12 @@ var MetricsInfo = metricsInfo{
 		Name:       "postgresql.wal.delay",
 		Attributes: []string{"wal_operation_lag", "replication_client"},
 	},
+	PostgresqlWalFileCount: metricInfo{
+		Name: "postgresql.wal.file.count",
+	},
+	PostgresqlWalFileSize: metricInfo{
+		Name: "postgresql.wal.file.size",
+	},
 	PostgresqlWalLag: metricInfo{
 		Name:       "postgresql.wal.lag",
 		Attributes: []string{"wal_operation_lag", "replication_client"},
@@ -571,6 +577,8 @@ type metricsInfo struct {
 	PostgresqlVectorSearchRowsReturned metricInfo
 	PostgresqlWalAge                   metricInfo
 	PostgresqlWalDelay                 metricInfo
+	PostgresqlWalFileCount             metricInfo
+	PostgresqlWalFileSize              metricInfo
 	PostgresqlWalLag                   metricInfo
 }
 
@@ -4343,6 +4351,106 @@ func newMetricPostgresqlWalDelay(cfg PostgresqlWalDelayMetricConfig) metricPostg
 	return m
 }
 
+type metricPostgresqlWalFileCount struct {
+	data     pmetric.Metric                     // data buffer for generated metric.
+	config   PostgresqlWalFileCountMetricConfig // metric config provided by user.
+	capacity int                                // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.wal.file.count metric with initial data.
+func (m *metricPostgresqlWalFileCount) init() {
+	m.data.SetName("postgresql.wal.file.count")
+	m.data.SetDescription("The number of WAL segment files in the WAL directory.")
+	m.data.SetUnit("{file}")
+	m.data.SetEmptyGauge()
+}
+
+func (m *metricPostgresqlWalFileCount) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Gauge().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalFileCount) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalFileCount) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalFileCount(cfg PostgresqlWalFileCountMetricConfig) metricPostgresqlWalFileCount {
+	m := metricPostgresqlWalFileCount{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlWalFileSize struct {
+	data     pmetric.Metric                    // data buffer for generated metric.
+	config   PostgresqlWalFileSizeMetricConfig // metric config provided by user.
+	capacity int                               // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.wal.file.size metric with initial data.
+func (m *metricPostgresqlWalFileSize) init() {
+	m.data.SetName("postgresql.wal.file.size")
+	m.data.SetDescription("The total size of the WAL segment files in the WAL directory.")
+	m.data.SetUnit("By")
+	m.data.SetEmptyGauge()
+}
+
+func (m *metricPostgresqlWalFileSize) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Gauge().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalFileSize) updateCapacity() {
+	if m.data.Gauge().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Gauge().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalFileSize) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Gauge().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalFileSize(cfg PostgresqlWalFileSizeMetricConfig) metricPostgresqlWalFileSize {
+	m := metricPostgresqlWalFileSize{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
 type metricPostgresqlWalLag struct {
 	data          pmetric.Metric               // data buffer for generated metric.
 	config        PostgresqlWalLagMetricConfig // metric config provided by user.
@@ -4489,6 +4597,8 @@ type MetricsBuilder struct {
 	metricPostgresqlVectorSearchRowsReturned metricPostgresqlVectorSearchRowsReturned
 	metricPostgresqlWalAge                   metricPostgresqlWalAge
 	metricPostgresqlWalDelay                 metricPostgresqlWalDelay
+	metricPostgresqlWalFileCount             metricPostgresqlWalFileCount
+	metricPostgresqlWalFileSize              metricPostgresqlWalFileSize
 	metricPostgresqlWalLag                   metricPostgresqlWalLag
 }
 
@@ -4557,6 +4667,8 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricPostgresqlVectorSearchRowsReturned: newMetricPostgresqlVectorSearchRowsReturned(mbc.Metrics.PostgresqlVectorSearchRowsReturned),
 		metricPostgresqlWalAge:                   newMetricPostgresqlWalAge(mbc.Metrics.PostgresqlWalAge),
 		metricPostgresqlWalDelay:                 newMetricPostgresqlWalDelay(mbc.Metrics.PostgresqlWalDelay),
+		metricPostgresqlWalFileCount:             newMetricPostgresqlWalFileCount(mbc.Metrics.PostgresqlWalFileCount),
+		metricPostgresqlWalFileSize:              newMetricPostgresqlWalFileSize(mbc.Metrics.PostgresqlWalFileSize),
 		metricPostgresqlWalLag:                   newMetricPostgresqlWalLag(mbc.Metrics.PostgresqlWalLag),
 		resourceAttributeIncludeFilter:           make(map[string]strmatch.Matcher),
 		resourceAttributeExcludeFilter:           make(map[string]strmatch.Matcher),
@@ -4732,6 +4844,8 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricPostgresqlVectorSearchRowsReturned.emit(ils.Metrics())
 	mb.metricPostgresqlWalAge.emit(ils.Metrics())
 	mb.metricPostgresqlWalDelay.emit(ils.Metrics())
+	mb.metricPostgresqlWalFileCount.emit(ils.Metrics())
+	mb.metricPostgresqlWalFileSize.emit(ils.Metrics())
 	mb.metricPostgresqlWalLag.emit(ils.Metrics())
 
 	for _, op := range options {
@@ -4972,6 +5086,16 @@ func (mb *MetricsBuilder) RecordPostgresqlWalAgeDataPoint(ts pcommon.Timestamp, 
 // RecordPostgresqlWalDelayDataPoint adds a data point to postgresql.wal.delay metric.
 func (mb *MetricsBuilder) RecordPostgresqlWalDelayDataPoint(ts pcommon.Timestamp, val float64, walOperationLagAttributeValue AttributeWalOperationLag, replicationClientAttributeValue string) {
 	mb.metricPostgresqlWalDelay.recordDataPoint(mb.startTime, ts, val, walOperationLagAttributeValue.String(), replicationClientAttributeValue)
+}
+
+// RecordPostgresqlWalFileCountDataPoint adds a data point to postgresql.wal.file.count metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalFileCountDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlWalFileCount.recordDataPoint(mb.startTime, ts, val)
+}
+
+// RecordPostgresqlWalFileSizeDataPoint adds a data point to postgresql.wal.file.size metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalFileSizeDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlWalFileSize.recordDataPoint(mb.startTime, ts, val)
 }
 
 // RecordPostgresqlWalLagDataPoint adds a data point to postgresql.wal.lag metric.
