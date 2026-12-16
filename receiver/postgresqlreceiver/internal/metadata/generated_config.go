@@ -1862,6 +1862,26 @@ func (ms *PostgresqlWalAgeMetricConfig) Unmarshal(parser *confmap.Conf) error {
 	return nil
 }
 
+// PostgresqlWalBufferFullMetricConfig provides config for the postgresql.wal.buffer.full metric.
+type PostgresqlWalBufferFullMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlWalBufferFullMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
 // PostgresqlWalDelayMetricAttributeKey specifies the key of an attribute for the postgresql.wal.delay metric.
 type PostgresqlWalDelayMetricAttributeKey string
 
@@ -1908,6 +1928,46 @@ func (ms *PostgresqlWalDelayMetricConfig) Validate() error {
 		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
 	}
 
+	return nil
+}
+
+// PostgresqlWalFullPageImagesMetricConfig provides config for the postgresql.wal.full_page_images metric.
+type PostgresqlWalFullPageImagesMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlWalFullPageImagesMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+// PostgresqlWalGeneratedMetricConfig provides config for the postgresql.wal.generated metric.
+type PostgresqlWalGeneratedMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlWalGeneratedMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
 	return nil
 }
 
@@ -1960,6 +2020,122 @@ func (ms *PostgresqlWalLagMetricConfig) Validate() error {
 	return nil
 }
 
+// PostgresqlWalOperationCountMetricAttributeKey specifies the key of an attribute for the postgresql.wal.operation.count metric.
+type PostgresqlWalOperationCountMetricAttributeKey string
+
+const (
+	PostgresqlWalOperationCountMetricAttributeKeyPostgresqlWalOperation PostgresqlWalOperationCountMetricAttributeKey = "postgresql.wal.operation"
+)
+
+// PostgresqlWalOperationCountMetricConfig provides config for the postgresql.wal.operation.count metric.
+type PostgresqlWalOperationCountMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                          `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []PostgresqlWalOperationCountMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *PostgresqlWalOperationCountMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *PostgresqlWalOperationCountMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case PostgresqlWalOperationCountMetricAttributeKeyPostgresqlWalOperation:
+		default:
+			return fmt.Errorf("metric postgresql.wal.operation.count doesn't have an attribute %v, valid attributes: [postgresql.wal.operation]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// PostgresqlWalOperationTimeMetricAttributeKey specifies the key of an attribute for the postgresql.wal.operation.time metric.
+type PostgresqlWalOperationTimeMetricAttributeKey string
+
+const (
+	PostgresqlWalOperationTimeMetricAttributeKeyPostgresqlWalOperation PostgresqlWalOperationTimeMetricAttributeKey = "postgresql.wal.operation"
+)
+
+// PostgresqlWalOperationTimeMetricConfig provides config for the postgresql.wal.operation.time metric.
+type PostgresqlWalOperationTimeMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+
+	AggregationStrategy string                                         `mapstructure:"aggregation_strategy"`
+	EnabledAttributes   []PostgresqlWalOperationTimeMetricAttributeKey `mapstructure:"attributes"`
+}
+
+func (ms *PostgresqlWalOperationTimeMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
+func (ms *PostgresqlWalOperationTimeMetricConfig) Validate() error {
+	for _, val := range ms.EnabledAttributes {
+		switch val {
+		case PostgresqlWalOperationTimeMetricAttributeKeyPostgresqlWalOperation:
+		default:
+			return fmt.Errorf("metric postgresql.wal.operation.time doesn't have an attribute %v, valid attributes: [postgresql.wal.operation]", val)
+		}
+	}
+
+	switch ms.AggregationStrategy {
+	case AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax:
+	default:
+		return fmt.Errorf("invalid aggregation strategy %q, valid strategies: [%s, %s, %s, %s]", ms.AggregationStrategy, AggregationStrategySum, AggregationStrategyAvg, AggregationStrategyMin, AggregationStrategyMax)
+	}
+
+	return nil
+}
+
+// PostgresqlWalRecordsMetricConfig provides config for the postgresql.wal.records metric.
+type PostgresqlWalRecordsMetricConfig struct {
+	Enabled          bool `mapstructure:"enabled"`
+	enabledSetByUser bool
+}
+
+func (ms *PostgresqlWalRecordsMetricConfig) Unmarshal(parser *confmap.Conf) error {
+	if parser == nil {
+		return nil
+	}
+
+	err := parser.Unmarshal(ms)
+	if err != nil {
+		return err
+	}
+
+	ms.enabledSetByUser = parser.IsSet("enabled")
+	return nil
+}
+
 // MetricsConfig provides config for postgresql metrics.
 type MetricsConfig struct {
 	PostgresqlBackends                 PostgresqlBackendsMetricConfig                 `mapstructure:"postgresql.backends"`
@@ -2003,8 +2179,14 @@ type MetricsConfig struct {
 	PostgresqlVectorSearchDuration     PostgresqlVectorSearchDurationMetricConfig     `mapstructure:"postgresql.vector.search.duration"`
 	PostgresqlVectorSearchRowsReturned PostgresqlVectorSearchRowsReturnedMetricConfig `mapstructure:"postgresql.vector.search.rows_returned"`
 	PostgresqlWalAge                   PostgresqlWalAgeMetricConfig                   `mapstructure:"postgresql.wal.age"`
+	PostgresqlWalBufferFull            PostgresqlWalBufferFullMetricConfig            `mapstructure:"postgresql.wal.buffer.full"`
 	PostgresqlWalDelay                 PostgresqlWalDelayMetricConfig                 `mapstructure:"postgresql.wal.delay"`
+	PostgresqlWalFullPageImages        PostgresqlWalFullPageImagesMetricConfig        `mapstructure:"postgresql.wal.full_page_images"`
+	PostgresqlWalGenerated             PostgresqlWalGeneratedMetricConfig             `mapstructure:"postgresql.wal.generated"`
 	PostgresqlWalLag                   PostgresqlWalLagMetricConfig                   `mapstructure:"postgresql.wal.lag"`
+	PostgresqlWalOperationCount        PostgresqlWalOperationCountMetricConfig        `mapstructure:"postgresql.wal.operation.count"`
+	PostgresqlWalOperationTime         PostgresqlWalOperationTimeMetricConfig         `mapstructure:"postgresql.wal.operation.time"`
+	PostgresqlWalRecords               PostgresqlWalRecordsMetricConfig               `mapstructure:"postgresql.wal.records"`
 }
 
 func DefaultMetricsConfig() MetricsConfig {
@@ -2204,15 +2386,37 @@ func DefaultMetricsConfig() MetricsConfig {
 		PostgresqlWalAge: PostgresqlWalAgeMetricConfig{
 			Enabled: true,
 		},
+		PostgresqlWalBufferFull: PostgresqlWalBufferFullMetricConfig{
+			Enabled: false,
+		},
 		PostgresqlWalDelay: PostgresqlWalDelayMetricConfig{
 			Enabled:             false,
 			AggregationStrategy: AggregationStrategyAvg,
 			EnabledAttributes:   []PostgresqlWalDelayMetricAttributeKey{PostgresqlWalDelayMetricAttributeKeyWalOperationLag, PostgresqlWalDelayMetricAttributeKeyReplicationClient},
 		},
+		PostgresqlWalFullPageImages: PostgresqlWalFullPageImagesMetricConfig{
+			Enabled: false,
+		},
+		PostgresqlWalGenerated: PostgresqlWalGeneratedMetricConfig{
+			Enabled: false,
+		},
 		PostgresqlWalLag: PostgresqlWalLagMetricConfig{
 			Enabled:             true,
 			AggregationStrategy: AggregationStrategyAvg,
 			EnabledAttributes:   []PostgresqlWalLagMetricAttributeKey{PostgresqlWalLagMetricAttributeKeyWalOperationLag, PostgresqlWalLagMetricAttributeKeyReplicationClient},
+		},
+		PostgresqlWalOperationCount: PostgresqlWalOperationCountMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategySum,
+			EnabledAttributes:   []PostgresqlWalOperationCountMetricAttributeKey{PostgresqlWalOperationCountMetricAttributeKeyPostgresqlWalOperation},
+		},
+		PostgresqlWalOperationTime: PostgresqlWalOperationTimeMetricConfig{
+			Enabled:             false,
+			AggregationStrategy: AggregationStrategySum,
+			EnabledAttributes:   []PostgresqlWalOperationTimeMetricAttributeKey{PostgresqlWalOperationTimeMetricAttributeKeyPostgresqlWalOperation},
+		},
+		PostgresqlWalRecords: PostgresqlWalRecordsMetricConfig{
+			Enabled: false,
 		},
 	}
 }

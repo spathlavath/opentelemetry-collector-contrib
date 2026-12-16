@@ -302,6 +302,7 @@ func (p *postgreSQLScraper) scrape(ctx context.Context) (pmetric.Metrics, error)
 	p.collectWalAge(ctx, now, listClient, &errs)
 	p.collectReplicationStats(ctx, now, listClient, &errs)
 	p.collectMaxConnections(ctx, now, listClient, &errs)
+	p.collectWalStats(ctx, now, listClient, &errs)
 	p.collectServerScopedLocks(ctx, now, listClient, &errs)
 
 	if p.useOTelSemconv {
@@ -1228,6 +1229,46 @@ func (p *postgreSQLScraper) collectMaxConnections(
 		return
 	}
 	p.mb.RecordPostgresqlConnectionMaxDataPoint(now, mc)
+}
+
+func (p *postgreSQLScraper) walStatsMetricsEnabled() bool {
+	m := p.config.MetricsBuilderConfig.Metrics
+	return m.PostgresqlWalBufferFull.Enabled ||
+		m.PostgresqlWalFullPageImages.Enabled ||
+		m.PostgresqlWalGenerated.Enabled ||
+		m.PostgresqlWalOperationCount.Enabled ||
+		m.PostgresqlWalOperationTime.Enabled ||
+		m.PostgresqlWalRecords.Enabled
+}
+
+func (p *postgreSQLScraper) collectWalStats(
+	ctx context.Context,
+	now pcommon.Timestamp,
+	client client,
+	errs *errsMux,
+) {
+	if !p.walStatsMetricsEnabled() {
+		return
+	}
+
+	stats, err := client.getWalStats(ctx)
+	if err != nil {
+		errs.addPartial(err)
+		return
+	}
+	if stats == nil {
+		return
+	}
+	p.mb.RecordPostgresqlWalBufferFullDataPoint(now, stats.buffersFull)
+	p.mb.RecordPostgresqlWalFullPageImagesDataPoint(now, stats.fullPageImages)
+	p.mb.RecordPostgresqlWalGeneratedDataPoint(now, stats.generatedBytes)
+	if stats.hasIO {
+		p.mb.RecordPostgresqlWalOperationCountDataPoint(now, stats.syncs, metadata.AttributePostgresqlWalOperationSync)
+		p.mb.RecordPostgresqlWalOperationCountDataPoint(now, stats.writes, metadata.AttributePostgresqlWalOperationWrite)
+		p.mb.RecordPostgresqlWalOperationTimeDataPoint(now, stats.syncSeconds, metadata.AttributePostgresqlWalOperationSync)
+		p.mb.RecordPostgresqlWalOperationTimeDataPoint(now, stats.writeSeconds, metadata.AttributePostgresqlWalOperationWrite)
+	}
+	p.mb.RecordPostgresqlWalRecordsDataPoint(now, stats.records)
 }
 
 // wal.delay/wal.lag naming depends on a feature gate; both are checked here.

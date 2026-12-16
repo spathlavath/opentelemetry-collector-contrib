@@ -252,6 +252,32 @@ var MapAttributePostgresqlDistanceFunctionName = map[string]AttributePostgresqlD
 	"jaccard":       AttributePostgresqlDistanceFunctionNameJaccard,
 }
 
+// AttributePostgresqlWalOperation specifies the value postgresql.wal.operation attribute.
+type AttributePostgresqlWalOperation int
+
+const (
+	_ AttributePostgresqlWalOperation = iota
+	AttributePostgresqlWalOperationSync
+	AttributePostgresqlWalOperationWrite
+)
+
+// String returns the string representation of the AttributePostgresqlWalOperation.
+func (av AttributePostgresqlWalOperation) String() string {
+	switch av {
+	case AttributePostgresqlWalOperationSync:
+		return "sync"
+	case AttributePostgresqlWalOperationWrite:
+		return "write"
+	}
+	return ""
+}
+
+// MapAttributePostgresqlWalOperation is a helper map of string to AttributePostgresqlWalOperation attribute value.
+var MapAttributePostgresqlWalOperation = map[string]AttributePostgresqlWalOperation{
+	"sync":  AttributePostgresqlWalOperationSync,
+	"write": AttributePostgresqlWalOperationWrite,
+}
+
 // AttributeSource specifies the value source attribute.
 type AttributeSource int
 
@@ -518,13 +544,33 @@ var MetricsInfo = metricsInfo{
 	PostgresqlWalAge: metricInfo{
 		Name: "postgresql.wal.age",
 	},
+	PostgresqlWalBufferFull: metricInfo{
+		Name: "postgresql.wal.buffer.full",
+	},
 	PostgresqlWalDelay: metricInfo{
 		Name:       "postgresql.wal.delay",
 		Attributes: []string{"wal_operation_lag", "replication_client"},
 	},
+	PostgresqlWalFullPageImages: metricInfo{
+		Name: "postgresql.wal.full_page_images",
+	},
+	PostgresqlWalGenerated: metricInfo{
+		Name: "postgresql.wal.generated",
+	},
 	PostgresqlWalLag: metricInfo{
 		Name:       "postgresql.wal.lag",
 		Attributes: []string{"wal_operation_lag", "replication_client"},
+	},
+	PostgresqlWalOperationCount: metricInfo{
+		Name:       "postgresql.wal.operation.count",
+		Attributes: []string{"postgresql.wal.operation"},
+	},
+	PostgresqlWalOperationTime: metricInfo{
+		Name:       "postgresql.wal.operation.time",
+		Attributes: []string{"postgresql.wal.operation"},
+	},
+	PostgresqlWalRecords: metricInfo{
+		Name: "postgresql.wal.records",
 	},
 }
 
@@ -570,8 +616,14 @@ type metricsInfo struct {
 	PostgresqlVectorSearchDuration     metricInfo
 	PostgresqlVectorSearchRowsReturned metricInfo
 	PostgresqlWalAge                   metricInfo
+	PostgresqlWalBufferFull            metricInfo
 	PostgresqlWalDelay                 metricInfo
+	PostgresqlWalFullPageImages        metricInfo
+	PostgresqlWalGenerated             metricInfo
 	PostgresqlWalLag                   metricInfo
+	PostgresqlWalOperationCount        metricInfo
+	PostgresqlWalOperationTime         metricInfo
+	PostgresqlWalRecords               metricInfo
 }
 
 type metricInfo struct {
@@ -4249,6 +4301,58 @@ func newMetricPostgresqlWalAge(cfg PostgresqlWalAgeMetricConfig) metricPostgresq
 	return m
 }
 
+type metricPostgresqlWalBufferFull struct {
+	data     pmetric.Metric                      // data buffer for generated metric.
+	config   PostgresqlWalBufferFullMetricConfig // metric config provided by user.
+	capacity int                                 // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.wal.buffer.full metric with initial data.
+func (m *metricPostgresqlWalBufferFull) init() {
+	m.data.SetName("postgresql.wal.buffer.full")
+	m.data.SetDescription("The number of times WAL data was written to disk because the WAL buffers were full.")
+	m.data.SetUnit("{event}")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+}
+
+func (m *metricPostgresqlWalBufferFull) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Sum().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalBufferFull) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalBufferFull) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalBufferFull(cfg PostgresqlWalBufferFullMetricConfig) metricPostgresqlWalBufferFull {
+	m := metricPostgresqlWalBufferFull{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
 type metricPostgresqlWalDelay struct {
 	data          pmetric.Metric                 // data buffer for generated metric.
 	config        PostgresqlWalDelayMetricConfig // metric config provided by user.
@@ -4335,6 +4439,110 @@ func (m *metricPostgresqlWalDelay) emit(metrics pmetric.MetricSlice) {
 
 func newMetricPostgresqlWalDelay(cfg PostgresqlWalDelayMetricConfig) metricPostgresqlWalDelay {
 	m := metricPostgresqlWalDelay{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlWalFullPageImages struct {
+	data     pmetric.Metric                          // data buffer for generated metric.
+	config   PostgresqlWalFullPageImagesMetricConfig // metric config provided by user.
+	capacity int                                     // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.wal.full_page_images metric with initial data.
+func (m *metricPostgresqlWalFullPageImages) init() {
+	m.data.SetName("postgresql.wal.full_page_images")
+	m.data.SetDescription("The number of WAL full page images generated.")
+	m.data.SetUnit("{image}")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+}
+
+func (m *metricPostgresqlWalFullPageImages) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Sum().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalFullPageImages) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalFullPageImages) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalFullPageImages(cfg PostgresqlWalFullPageImagesMetricConfig) metricPostgresqlWalFullPageImages {
+	m := metricPostgresqlWalFullPageImages{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlWalGenerated struct {
+	data     pmetric.Metric                     // data buffer for generated metric.
+	config   PostgresqlWalGeneratedMetricConfig // metric config provided by user.
+	capacity int                                // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.wal.generated metric with initial data.
+func (m *metricPostgresqlWalGenerated) init() {
+	m.data.SetName("postgresql.wal.generated")
+	m.data.SetDescription("The amount of WAL generated.")
+	m.data.SetUnit("By")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+}
+
+func (m *metricPostgresqlWalGenerated) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Sum().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalGenerated) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalGenerated) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalGenerated(cfg PostgresqlWalGeneratedMetricConfig) metricPostgresqlWalGenerated {
+	m := metricPostgresqlWalGenerated{config: cfg}
 
 	if cfg.Enabled {
 		m.data = pmetric.NewMetric()
@@ -4437,6 +4645,244 @@ func newMetricPostgresqlWalLag(cfg PostgresqlWalLagMetricConfig) metricPostgresq
 	return m
 }
 
+type metricPostgresqlWalOperationCount struct {
+	data          pmetric.Metric                          // data buffer for generated metric.
+	config        PostgresqlWalOperationCountMetricConfig // metric config provided by user.
+	capacity      int                                     // max observed number of data points added to the metric.
+	aggDataPoints []int64                                 // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                          // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills postgresql.wal.operation.count metric with initial data.
+func (m *metricPostgresqlWalOperationCount) init() {
+	m.data.SetName("postgresql.wal.operation.count")
+	m.data.SetDescription("The number of WAL write and sync operations.")
+	m.data.SetUnit("{operation}")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	m.data.Sum().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricPostgresqlWalOperationCount) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64, postgresqlWalOperationAttributeValue string) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlWalOperationCountMetricAttributeKeyPostgresqlWalOperation) {
+		dp.Attributes().PutStr("postgresql.wal.operation", postgresqlWalOperationAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Sum().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetIntValue(dpi.IntValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.IntValue() > val {
+				dpi.SetIntValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.IntValue() < val {
+				dpi.SetIntValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetIntValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalOperationCount) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalOperationCount) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Sum().DataPoints().At(i).SetIntValue(m.data.Sum().DataPoints().At(i).IntValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalOperationCount(cfg PostgresqlWalOperationCountMetricConfig) metricPostgresqlWalOperationCount {
+	m := metricPostgresqlWalOperationCount{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlWalOperationTime struct {
+	data          pmetric.Metric                         // data buffer for generated metric.
+	config        PostgresqlWalOperationTimeMetricConfig // metric config provided by user.
+	capacity      int                                    // max observed number of data points added to the metric.
+	aggDataPoints []float64                              // slice containing number of aggregated datapoints at each index
+	dpIndex       map[uint64]int                         // maps a data point's hash to its index, for O(1) dedup lookup.
+}
+
+// init fills postgresql.wal.operation.time metric with initial data.
+func (m *metricPostgresqlWalOperationTime) init() {
+	m.data.SetName("postgresql.wal.operation.time")
+	m.data.SetDescription("The time spent on WAL write and sync operations.")
+	m.data.SetUnit("s")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+	m.data.Sum().DataPoints().EnsureCapacity(m.capacity)
+	m.aggDataPoints = m.aggDataPoints[:0]
+	m.dpIndex = make(map[uint64]int, m.capacity)
+}
+
+func (m *metricPostgresqlWalOperationTime) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val float64, postgresqlWalOperationAttributeValue string) {
+	if !m.config.Enabled {
+		return
+	}
+
+	dp := pmetric.NewNumberDataPoint()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	if slices.Contains(m.config.EnabledAttributes, PostgresqlWalOperationTimeMetricAttributeKeyPostgresqlWalOperation) {
+		dp.Attributes().PutStr("postgresql.wal.operation", postgresqlWalOperationAttributeValue)
+	}
+
+	var s string
+	key := dataPointKey(dp)
+	dps := m.data.Sum().DataPoints()
+	if i, ok := m.dpIndex[key]; ok {
+		dpi := dps.At(i)
+		switch s = m.config.AggregationStrategy; s {
+		case AggregationStrategySum, AggregationStrategyAvg:
+			dpi.SetDoubleValue(dpi.DoubleValue() + val)
+			m.aggDataPoints[i] += 1
+			return
+		case AggregationStrategyMin:
+			if dpi.DoubleValue() > val {
+				dpi.SetDoubleValue(val)
+			}
+			return
+		case AggregationStrategyMax:
+			if dpi.DoubleValue() < val {
+				dpi.SetDoubleValue(val)
+			}
+			return
+		}
+	}
+
+	dp.SetDoubleValue(val)
+	m.aggDataPoints = append(m.aggDataPoints, 1)
+	m.dpIndex[key] = dps.Len()
+	dp.MoveTo(dps.AppendEmpty())
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalOperationTime) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalOperationTime) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		if m.config.AggregationStrategy == AggregationStrategyAvg {
+			for i, aggCount := range m.aggDataPoints {
+				m.data.Sum().DataPoints().At(i).SetDoubleValue(m.data.Sum().DataPoints().At(i).DoubleValue() / aggCount)
+			}
+		}
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalOperationTime(cfg PostgresqlWalOperationTimeMetricConfig) metricPostgresqlWalOperationTime {
+	m := metricPostgresqlWalOperationTime{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
+type metricPostgresqlWalRecords struct {
+	data     pmetric.Metric                   // data buffer for generated metric.
+	config   PostgresqlWalRecordsMetricConfig // metric config provided by user.
+	capacity int                              // max observed number of data points added to the metric.
+}
+
+// init fills postgresql.wal.records metric with initial data.
+func (m *metricPostgresqlWalRecords) init() {
+	m.data.SetName("postgresql.wal.records")
+	m.data.SetDescription("The number of WAL records generated.")
+	m.data.SetUnit("{record}")
+	m.data.SetEmptySum()
+	m.data.Sum().SetIsMonotonic(true)
+	m.data.Sum().SetAggregationTemporality(pmetric.AggregationTemporalityCumulative)
+}
+
+func (m *metricPostgresqlWalRecords) recordDataPoint(start pcommon.Timestamp, ts pcommon.Timestamp, val int64) {
+	if !m.config.Enabled {
+		return
+	}
+	dp := m.data.Sum().DataPoints().AppendEmpty()
+	dp.SetStartTimestamp(start)
+	dp.SetTimestamp(ts)
+	dp.SetIntValue(val)
+}
+
+// updateCapacity saves max length of data point slices that will be used for the slice capacity.
+func (m *metricPostgresqlWalRecords) updateCapacity() {
+	if m.data.Sum().DataPoints().Len() > m.capacity {
+		m.capacity = m.data.Sum().DataPoints().Len()
+	}
+}
+
+// emit appends recorded metric data to a metrics slice and prepares it for recording another set of data points.
+func (m *metricPostgresqlWalRecords) emit(metrics pmetric.MetricSlice) {
+	if m.config.Enabled && m.data.Sum().DataPoints().Len() > 0 {
+		m.updateCapacity()
+		m.data.MoveTo(metrics.AppendEmpty())
+		m.init()
+	}
+}
+
+func newMetricPostgresqlWalRecords(cfg PostgresqlWalRecordsMetricConfig) metricPostgresqlWalRecords {
+	m := metricPostgresqlWalRecords{config: cfg}
+
+	if cfg.Enabled {
+		m.data = pmetric.NewMetric()
+		m.init()
+	}
+	return m
+}
+
 // MetricsBuilder provides an interface for scrapers to report metrics while taking care of all the transformations
 // required to produce metric representation defined in metadata and user config.
 type MetricsBuilder struct {
@@ -4488,8 +4934,14 @@ type MetricsBuilder struct {
 	metricPostgresqlVectorSearchDuration     metricPostgresqlVectorSearchDuration
 	metricPostgresqlVectorSearchRowsReturned metricPostgresqlVectorSearchRowsReturned
 	metricPostgresqlWalAge                   metricPostgresqlWalAge
+	metricPostgresqlWalBufferFull            metricPostgresqlWalBufferFull
 	metricPostgresqlWalDelay                 metricPostgresqlWalDelay
+	metricPostgresqlWalFullPageImages        metricPostgresqlWalFullPageImages
+	metricPostgresqlWalGenerated             metricPostgresqlWalGenerated
 	metricPostgresqlWalLag                   metricPostgresqlWalLag
+	metricPostgresqlWalOperationCount        metricPostgresqlWalOperationCount
+	metricPostgresqlWalOperationTime         metricPostgresqlWalOperationTime
+	metricPostgresqlWalRecords               metricPostgresqlWalRecords
 }
 
 // MetricBuilderOption applies changes to default metrics builder.
@@ -4556,8 +5008,14 @@ func NewMetricsBuilder(mbc MetricsBuilderConfig, settings receiver.Settings, opt
 		metricPostgresqlVectorSearchDuration:     newMetricPostgresqlVectorSearchDuration(mbc.Metrics.PostgresqlVectorSearchDuration),
 		metricPostgresqlVectorSearchRowsReturned: newMetricPostgresqlVectorSearchRowsReturned(mbc.Metrics.PostgresqlVectorSearchRowsReturned),
 		metricPostgresqlWalAge:                   newMetricPostgresqlWalAge(mbc.Metrics.PostgresqlWalAge),
+		metricPostgresqlWalBufferFull:            newMetricPostgresqlWalBufferFull(mbc.Metrics.PostgresqlWalBufferFull),
 		metricPostgresqlWalDelay:                 newMetricPostgresqlWalDelay(mbc.Metrics.PostgresqlWalDelay),
+		metricPostgresqlWalFullPageImages:        newMetricPostgresqlWalFullPageImages(mbc.Metrics.PostgresqlWalFullPageImages),
+		metricPostgresqlWalGenerated:             newMetricPostgresqlWalGenerated(mbc.Metrics.PostgresqlWalGenerated),
 		metricPostgresqlWalLag:                   newMetricPostgresqlWalLag(mbc.Metrics.PostgresqlWalLag),
+		metricPostgresqlWalOperationCount:        newMetricPostgresqlWalOperationCount(mbc.Metrics.PostgresqlWalOperationCount),
+		metricPostgresqlWalOperationTime:         newMetricPostgresqlWalOperationTime(mbc.Metrics.PostgresqlWalOperationTime),
+		metricPostgresqlWalRecords:               newMetricPostgresqlWalRecords(mbc.Metrics.PostgresqlWalRecords),
 		resourceAttributeIncludeFilter:           make(map[string]strmatch.Matcher),
 		resourceAttributeExcludeFilter:           make(map[string]strmatch.Matcher),
 	}
@@ -4731,8 +5189,14 @@ func (mb *MetricsBuilder) EmitForResource(options ...ResourceMetricsOption) {
 	mb.metricPostgresqlVectorSearchDuration.emit(ils.Metrics())
 	mb.metricPostgresqlVectorSearchRowsReturned.emit(ils.Metrics())
 	mb.metricPostgresqlWalAge.emit(ils.Metrics())
+	mb.metricPostgresqlWalBufferFull.emit(ils.Metrics())
 	mb.metricPostgresqlWalDelay.emit(ils.Metrics())
+	mb.metricPostgresqlWalFullPageImages.emit(ils.Metrics())
+	mb.metricPostgresqlWalGenerated.emit(ils.Metrics())
 	mb.metricPostgresqlWalLag.emit(ils.Metrics())
+	mb.metricPostgresqlWalOperationCount.emit(ils.Metrics())
+	mb.metricPostgresqlWalOperationTime.emit(ils.Metrics())
+	mb.metricPostgresqlWalRecords.emit(ils.Metrics())
 
 	for _, op := range options {
 		op.apply(rm)
@@ -4969,14 +5433,44 @@ func (mb *MetricsBuilder) RecordPostgresqlWalAgeDataPoint(ts pcommon.Timestamp, 
 	mb.metricPostgresqlWalAge.recordDataPoint(mb.startTime, ts, val)
 }
 
+// RecordPostgresqlWalBufferFullDataPoint adds a data point to postgresql.wal.buffer.full metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalBufferFullDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlWalBufferFull.recordDataPoint(mb.startTime, ts, val)
+}
+
 // RecordPostgresqlWalDelayDataPoint adds a data point to postgresql.wal.delay metric.
 func (mb *MetricsBuilder) RecordPostgresqlWalDelayDataPoint(ts pcommon.Timestamp, val float64, walOperationLagAttributeValue AttributeWalOperationLag, replicationClientAttributeValue string) {
 	mb.metricPostgresqlWalDelay.recordDataPoint(mb.startTime, ts, val, walOperationLagAttributeValue.String(), replicationClientAttributeValue)
 }
 
+// RecordPostgresqlWalFullPageImagesDataPoint adds a data point to postgresql.wal.full_page_images metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalFullPageImagesDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlWalFullPageImages.recordDataPoint(mb.startTime, ts, val)
+}
+
+// RecordPostgresqlWalGeneratedDataPoint adds a data point to postgresql.wal.generated metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalGeneratedDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlWalGenerated.recordDataPoint(mb.startTime, ts, val)
+}
+
 // RecordPostgresqlWalLagDataPoint adds a data point to postgresql.wal.lag metric.
 func (mb *MetricsBuilder) RecordPostgresqlWalLagDataPoint(ts pcommon.Timestamp, val int64, walOperationLagAttributeValue AttributeWalOperationLag, replicationClientAttributeValue string) {
 	mb.metricPostgresqlWalLag.recordDataPoint(mb.startTime, ts, val, walOperationLagAttributeValue.String(), replicationClientAttributeValue)
+}
+
+// RecordPostgresqlWalOperationCountDataPoint adds a data point to postgresql.wal.operation.count metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalOperationCountDataPoint(ts pcommon.Timestamp, val int64, postgresqlWalOperationAttributeValue AttributePostgresqlWalOperation) {
+	mb.metricPostgresqlWalOperationCount.recordDataPoint(mb.startTime, ts, val, postgresqlWalOperationAttributeValue.String())
+}
+
+// RecordPostgresqlWalOperationTimeDataPoint adds a data point to postgresql.wal.operation.time metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalOperationTimeDataPoint(ts pcommon.Timestamp, val float64, postgresqlWalOperationAttributeValue AttributePostgresqlWalOperation) {
+	mb.metricPostgresqlWalOperationTime.recordDataPoint(mb.startTime, ts, val, postgresqlWalOperationAttributeValue.String())
+}
+
+// RecordPostgresqlWalRecordsDataPoint adds a data point to postgresql.wal.records metric.
+func (mb *MetricsBuilder) RecordPostgresqlWalRecordsDataPoint(ts pcommon.Timestamp, val int64) {
+	mb.metricPostgresqlWalRecords.recordDataPoint(mb.startTime, ts, val)
 }
 
 // Reset resets metrics builder to its initial state. It should be used when external metrics source is restarted,

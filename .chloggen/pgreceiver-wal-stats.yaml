@@ -1,0 +1,21 @@
+# Use this changelog template to create an entry for release notes.
+
+# One of 'breaking', 'deprecation', 'new_component', 'enhancement', 'bug_fix'
+change_type: enhancement
+
+# The name of the component, or a single word describing the area of concern, (e.g. receiver/filelog)
+component: receiver/postgresql
+
+# A brief description of the change.  Surround your text with quotes ("") if it needs to start with a backtick (`).
+note: Add disabled-by-default WAL generation metrics.
+
+# Mandatory: One or more tracking issues related to the change. TODO: replace 0 with the real issue number.
+issues: [0]
+
+# (Optional) One or more lines of additional information to render under the primary note.
+subtext: |
+  Adds `postgresql.wal.records`, `postgresql.wal.full_page_images`, `postgresql.wal.generated`,
+  `postgresql.wal.buffer.full`, `postgresql.wal.operation.count` and `postgresql.wal.operation.time`.
+
+# Optional: The change log or logs in which this entry should be included.
+change_logs: [user]

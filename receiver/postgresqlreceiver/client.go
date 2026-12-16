@@ -70,6 +70,7 @@ type client interface {
 	getReplicationStats(ctx context.Context) ([]replicationStats, error)
 	getLatestWalAgeSeconds(ctx context.Context) (int64, error)
 	getMaxConnections(ctx context.Context) (int64, error)
+	getWalStats(ctx context.Context) (*walStats, error)
 	getIndexStats(ctx context.Context, database string) (map[indexIdentifer]indexStat, error)
 	getFunctionStats(ctx context.Context, database string) (map[functionIdentifer]functionStat, error)
 	getVectorSearchStats(ctx context.Context) ([]vectorSearchStat, error)
@@ -1344,6 +1345,56 @@ func (c *postgreSQLClient) getMaxConnections(ctx context.Context) (int64, error)
 	var maxConns int64
 	err := row.Scan(&maxConns)
 	return maxConns, err
+}
+
+// walStats holds the WAL generation counters. The write and sync counters
+// only exist on PostgreSQL 14 to 17, so hasIO says whether they are set.
+type walStats struct {
+	records        int64
+	fullPageImages int64
+	generatedBytes int64
+	buffersFull    int64
+	hasIO          bool
+	writes         int64
+	syncs          int64
+	writeSeconds   float64
+	syncSeconds    float64
+}
+
+// getWalStats returns nil on PostgreSQL 13 and earlier, which have no WAL statistics.
+func (c *postgreSQLClient) getWalStats(ctx context.Context) (*walStats, error) {
+	version, err := c.getVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	major, err := parseMajorVersion(version)
+	if err != nil {
+		return nil, err
+	}
+	if major < 14 {
+		return nil, nil
+	}
+
+	var s walStats
+	if major >= 18 {
+		query := `SELECT wal_records, wal_fpi, wal_bytes::bigint, wal_buffers_full FROM pg_stat_wal`
+		if err := c.client.QueryRowContext(ctx, query).Scan(&s.records, &s.fullPageImages, &s.generatedBytes, &s.buffersFull); err != nil {
+			return nil, fmt.Errorf("unable to query the WAL statistics: %w", err)
+		}
+		return &s, nil
+	}
+
+	query := `SELECT wal_records, wal_fpi, wal_bytes::bigint, wal_buffers_full,
+	wal_write, wal_sync, wal_write_time / 1000.0, wal_sync_time / 1000.0
+	FROM pg_stat_wal`
+	if err := c.client.QueryRowContext(ctx, query).Scan(
+		&s.records, &s.fullPageImages, &s.generatedBytes, &s.buffersFull,
+		&s.writes, &s.syncs, &s.writeSeconds, &s.syncSeconds,
+	); err != nil {
+		return nil, fmt.Errorf("unable to query the WAL statistics: %w", err)
+	}
+	s.hasIO = true
+	return &s, nil
 }
 
 type replicationStats struct {

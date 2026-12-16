@@ -105,6 +105,8 @@ func TestMetricsBuilder(t *testing.T) {
 			aggMap["postgresql.vector.search.rows_returned"] = mb.metricPostgresqlVectorSearchRowsReturned.config.AggregationStrategy
 			aggMap["postgresql.wal.delay"] = mb.metricPostgresqlWalDelay.config.AggregationStrategy
 			aggMap["postgresql.wal.lag"] = mb.metricPostgresqlWalLag.config.AggregationStrategy
+			aggMap["postgresql.wal.operation.count"] = mb.metricPostgresqlWalOperationCount.config.AggregationStrategy
+			aggMap["postgresql.wal.operation.time"] = mb.metricPostgresqlWalOperationTime.config.AggregationStrategy
 
 			expectedWarnings := 0
 			if tt.metricsSet != testDataSetReag {
@@ -454,6 +456,9 @@ func TestMetricsBuilder(t *testing.T) {
 			mb.RecordPostgresqlWalAgeDataPoint(ts, 1)
 
 			allMetricsCount++
+			mb.RecordPostgresqlWalBufferFullDataPoint(ts, 1)
+
+			allMetricsCount++
 			mb.RecordPostgresqlWalDelayDataPoint(ts, 1, AttributeWalOperationLagFlush, "replication_client-val")
 			if tt.name == "reaggregate_set" {
 				mb.RecordPostgresqlWalDelayDataPoint(ts, 3, AttributeWalOperationLagReplay, "replication_client-val-2")
@@ -461,6 +466,12 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordPostgresqlWalDelayDataPoint(ts+1, 3, AttributeWalOperationLagReplay, "replication_client-val-2")
 				assert.Equal(t, 2, mb.metricPostgresqlWalDelay.data.Gauge().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalFullPageImagesDataPoint(ts, 1)
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalGeneratedDataPoint(ts, 1)
 			defaultMetricsCount++
 			allMetricsCount++
 			mb.RecordPostgresqlWalLagDataPoint(ts, 1, AttributeWalOperationLagFlush, "replication_client-val")
@@ -470,6 +481,27 @@ func TestMetricsBuilder(t *testing.T) {
 				mb.RecordPostgresqlWalLagDataPoint(ts+1, 3, AttributeWalOperationLagReplay, "replication_client-val-2")
 				assert.Equal(t, 2, mb.metricPostgresqlWalLag.data.Gauge().DataPoints().Len())
 			}
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalOperationCountDataPoint(ts, 1, AttributePostgresqlWalOperationSync)
+			if tt.name == "reaggregate_set" {
+				mb.RecordPostgresqlWalOperationCountDataPoint(ts, 3, AttributePostgresqlWalOperationWrite)
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordPostgresqlWalOperationCountDataPoint(ts+1, 3, AttributePostgresqlWalOperationWrite)
+				assert.Equal(t, 2, mb.metricPostgresqlWalOperationCount.data.Sum().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalOperationTimeDataPoint(ts, 1, AttributePostgresqlWalOperationSync)
+			if tt.name == "reaggregate_set" {
+				mb.RecordPostgresqlWalOperationTimeDataPoint(ts, 3, AttributePostgresqlWalOperationWrite)
+				// a different timestamp is a different key: must not merge with the above.
+				mb.RecordPostgresqlWalOperationTimeDataPoint(ts+1, 3, AttributePostgresqlWalOperationWrite)
+				assert.Equal(t, 2, mb.metricPostgresqlWalOperationTime.data.Sum().DataPoints().Len())
+			}
+
+			allMetricsCount++
+			mb.RecordPostgresqlWalRecordsDataPoint(ts, 1)
 
 			rb := mb.NewResourceBuilder()
 			rb.SetDbSystemVersion("db.system.version-val")
@@ -523,6 +555,8 @@ func TestMetricsBuilder(t *testing.T) {
 				assert.Empty(t, mb.metricPostgresqlVectorSearchRowsReturned.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlWalDelay.aggDataPoints)
 				assert.Empty(t, mb.metricPostgresqlWalLag.aggDataPoints)
+				assert.Empty(t, mb.metricPostgresqlWalOperationCount.aggDataPoints)
+				assert.Empty(t, mb.metricPostgresqlWalOperationTime.aggDataPoints)
 			}
 
 			if tt.expectEmpty {
@@ -2371,6 +2405,20 @@ func TestMetricsBuilder(t *testing.T) {
 					assert.Equal(t, ts, dp.Timestamp())
 					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
 					assert.Equal(t, int64(1), dp.IntValue())
+				case "postgresql.wal.buffer.full":
+					assert.False(t, validatedMetrics["postgresql.wal.buffer.full"], "Found a duplicate in the metrics slice: postgresql.wal.buffer.full")
+					validatedMetrics["postgresql.wal.buffer.full"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The number of times WAL data was written to disk because the WAL buffers were full.", mi.Description())
+					assert.Equal(t, "{event}", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "postgresql.wal.delay":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["postgresql.wal.delay"], "Found a duplicate in the metrics slice: postgresql.wal.delay")
@@ -2418,6 +2466,34 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok = dp.Attributes().Get("replication_client")
 						assert.False(t, ok)
 					}
+				case "postgresql.wal.full_page_images":
+					assert.False(t, validatedMetrics["postgresql.wal.full_page_images"], "Found a duplicate in the metrics slice: postgresql.wal.full_page_images")
+					validatedMetrics["postgresql.wal.full_page_images"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The number of WAL full page images generated.", mi.Description())
+					assert.Equal(t, "{image}", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
+				case "postgresql.wal.generated":
+					assert.False(t, validatedMetrics["postgresql.wal.generated"], "Found a duplicate in the metrics slice: postgresql.wal.generated")
+					validatedMetrics["postgresql.wal.generated"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The amount of WAL generated.", mi.Description())
+					assert.Equal(t, "By", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				case "postgresql.wal.lag":
 					if tt.name != "reaggregate_set" {
 						assert.False(t, validatedMetrics["postgresql.wal.lag"], "Found a duplicate in the metrics slice: postgresql.wal.lag")
@@ -2465,6 +2541,112 @@ func TestMetricsBuilder(t *testing.T) {
 						_, ok = dp.Attributes().Get("replication_client")
 						assert.False(t, ok)
 					}
+				case "postgresql.wal.operation.count":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["postgresql.wal.operation.count"], "Found a duplicate in the metrics slice: postgresql.wal.operation.count")
+						validatedMetrics["postgresql.wal.operation.count"] = true
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+						assert.Equal(t, "The number of WAL write and sync operations.", mi.Description())
+						assert.Equal(t, "{operation}", mi.Unit())
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						assert.Equal(t, int64(1), dp.IntValue())
+						postgresqlWalOperationAttrVal, ok := dp.Attributes().Get("postgresql.wal.operation")
+						assert.True(t, ok)
+						assert.Equal(t, "sync", postgresqlWalOperationAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["postgresql.wal.operation.count"], "Found a duplicate in the metrics slice: postgresql.wal.operation.count")
+						validatedMetrics["postgresql.wal.operation.count"] = true
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Sum().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Sum().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The number of WAL write and sync operations.", mi.Description())
+						assert.Equal(t, "{operation}", mi.Unit())
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+						switch aggMap["postgresql.wal.operation.count"] {
+						case "sum":
+							assert.Equal(t, int64(4), dp.IntValue())
+						case "avg":
+							assert.Equal(t, int64(2), dp.IntValue())
+						case "min":
+							assert.Equal(t, int64(1), dp.IntValue())
+						case "max":
+							assert.Equal(t, int64(3), dp.IntValue())
+						}
+						_, ok := dp.Attributes().Get("postgresql.wal.operation")
+						assert.False(t, ok)
+					}
+				case "postgresql.wal.operation.time":
+					if tt.name != "reaggregate_set" {
+						assert.False(t, validatedMetrics["postgresql.wal.operation.time"], "Found a duplicate in the metrics slice: postgresql.wal.operation.time")
+						validatedMetrics["postgresql.wal.operation.time"] = true
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+						assert.Equal(t, "The time spent on WAL write and sync operations.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						postgresqlWalOperationAttrVal, ok := dp.Attributes().Get("postgresql.wal.operation")
+						assert.True(t, ok)
+						assert.Equal(t, "sync", postgresqlWalOperationAttrVal.Str())
+					} else {
+						assert.False(t, validatedMetrics["postgresql.wal.operation.time"], "Found a duplicate in the metrics slice: postgresql.wal.operation.time")
+						validatedMetrics["postgresql.wal.operation.time"] = true
+						assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+						// 2 points: the merged one above, plus one with a different timestamp that must not have merged with it.
+						assert.Equal(t, 2, mi.Sum().DataPoints().Len())
+						assert.Equal(t, ts+1, mi.Sum().DataPoints().At(1).Timestamp())
+						assert.Equal(t, "The time spent on WAL write and sync operations.", mi.Description())
+						assert.Equal(t, "s", mi.Unit())
+						assert.True(t, mi.Sum().IsMonotonic())
+						assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+						dp := mi.Sum().DataPoints().At(0)
+						assert.Equal(t, start, dp.StartTimestamp())
+						assert.Equal(t, ts, dp.Timestamp())
+						assert.Equal(t, pmetric.NumberDataPointValueTypeDouble, dp.ValueType())
+						switch aggMap["postgresql.wal.operation.time"] {
+						case "sum":
+							assert.InDelta(t, float64(4), dp.DoubleValue(), 0.01)
+						case "avg":
+							assert.InDelta(t, float64(2), dp.DoubleValue(), 0.01)
+						case "min":
+							assert.InDelta(t, float64(1), dp.DoubleValue(), 0.01)
+						case "max":
+							assert.InDelta(t, float64(3), dp.DoubleValue(), 0.01)
+						}
+						_, ok := dp.Attributes().Get("postgresql.wal.operation")
+						assert.False(t, ok)
+					}
+				case "postgresql.wal.records":
+					assert.False(t, validatedMetrics["postgresql.wal.records"], "Found a duplicate in the metrics slice: postgresql.wal.records")
+					validatedMetrics["postgresql.wal.records"] = true
+					assert.Equal(t, pmetric.MetricTypeSum, mi.Type())
+					assert.Equal(t, 1, mi.Sum().DataPoints().Len())
+					assert.Equal(t, "The number of WAL records generated.", mi.Description())
+					assert.Equal(t, "{record}", mi.Unit())
+					assert.True(t, mi.Sum().IsMonotonic())
+					assert.Equal(t, pmetric.AggregationTemporalityCumulative, mi.Sum().AggregationTemporality())
+					dp := mi.Sum().DataPoints().At(0)
+					assert.Equal(t, start, dp.StartTimestamp())
+					assert.Equal(t, ts, dp.Timestamp())
+					assert.Equal(t, pmetric.NumberDataPointValueTypeInt, dp.ValueType())
+					assert.Equal(t, int64(1), dp.IntValue())
 				}
 			}
 		})

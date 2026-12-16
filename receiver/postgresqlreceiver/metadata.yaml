@@ -277,6 +277,12 @@ attributes:
   postgresql.wait_event_type:
     description: The type of event for which the backend is waiting, if any; otherwise NULL.
     type: string
+  postgresql.wal.operation:
+    description: The kind of WAL operation. A write hands WAL data to the operating system and a sync flushes it to disk.
+    type: string
+    enum:
+      - sync
+      - write
   relation:
     description: The name of the relation (table, index, view, etc.) targeted by the lock, or empty if the target is not a relation or part of a relation.
     type: string
@@ -799,6 +805,17 @@ metrics:
     unit: s
     gauge:
       value_type: int
+  postgresql.wal.buffer.full:
+    description: The number of times WAL data was written to disk because the WAL buffers were full.
+    extended_documentation: |
+      Requires PostgreSQL 14 or later.
+    stability: development
+    enabled: false
+    unit: "{event}"
+    sum:
+      value_type: int
+      monotonic: true
+      aggregation_temporality: cumulative
   postgresql.wal.delay:
     attributes: [wal_operation_lag, replication_client]
     description: Time between flushing recent WAL locally and receiving notification that the standby server has completed an operation with it.
@@ -809,6 +826,28 @@ metrics:
       value_type: double
     extended_documentation: |
       This metric requires WAL to be enabled with at least one replica.
+  postgresql.wal.full_page_images:
+    description: The number of WAL full page images generated.
+    extended_documentation: |
+      Requires PostgreSQL 14 or later.
+    stability: development
+    enabled: false
+    unit: "{image}"
+    sum:
+      value_type: int
+      monotonic: true
+      aggregation_temporality: cumulative
+  postgresql.wal.generated:
+    description: The amount of WAL generated.
+    extended_documentation: |
+      Requires PostgreSQL 14 or later.
+    stability: development
+    enabled: false
+    unit: By
+    sum:
+      value_type: int
+      monotonic: true
+      aggregation_temporality: cumulative
   postgresql.wal.lag:
     attributes: [wal_operation_lag, replication_client]
     description: Time between flushing recent WAL locally and receiving notification that the standby server has completed an operation with it.
@@ -819,6 +858,41 @@ metrics:
       value_type: int
     extended_documentation: |
       This metric requires WAL to be enabled with at least one replica.
+  postgresql.wal.operation.count:
+    attributes: [postgresql.wal.operation]
+    description: The number of WAL write and sync operations.
+    extended_documentation: |
+      Requires PostgreSQL 14 to 17.
+    stability: development
+    enabled: false
+    unit: "{operation}"
+    sum:
+      value_type: int
+      monotonic: true
+      aggregation_temporality: cumulative
+  postgresql.wal.operation.time:
+    attributes: [postgresql.wal.operation]
+    description: The time spent on WAL write and sync operations.
+    extended_documentation: |
+      Requires PostgreSQL 14 to 17. Stays 0 unless `track_wal_io_timing` is on.
+    stability: development
+    enabled: false
+    unit: s
+    sum:
+      value_type: double
+      monotonic: true
+      aggregation_temporality: cumulative
+  postgresql.wal.records:
+    description: The number of WAL records generated.
+    extended_documentation: |
+      Requires PostgreSQL 14 or later.
+    stability: development
+    enabled: false
+    unit: "{record}"
+    sum:
+      value_type: int
+      monotonic: true
+      aggregation_temporality: cumulative
 
 tests:
   config:

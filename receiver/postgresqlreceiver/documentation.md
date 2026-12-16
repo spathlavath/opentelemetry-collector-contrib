@@ -633,6 +633,16 @@ additionally require pgvector 0.7.0 or later.
 | postgresql.distance.function.name | The vector distance (similarity) function used by the query, one of the pgvector distance functions. | Str: ``cosine``, ``l2``, ``inner_product``, ``l1``, ``hamming``, ``jaccard`` | Recommended | - |
 | db.namespace | The database namespace, following the `{database}|{schema}` format defined by OpenTelemetry semantic conventions for PostgreSQL. | Any Str | Recommended | - |
 
+### postgresql.wal.buffer.full
+
+The number of times WAL data was written to disk because the WAL buffers were full.
+
+Requires PostgreSQL 14 or later.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| {event} | Sum | Int | Cumulative | true | Development |
+
 ### postgresql.wal.delay
 
 Time between flushing recent WAL locally and receiving notification that the standby server has completed an operation with it.
@@ -649,6 +659,68 @@ This metric requires WAL to be enabled with at least one replica.
 | ---- | ----------- | ------ | ----------------- | ------------------- |
 | operation | The operation which is responsible for the lag. | Str: ``flush``, ``replay``, ``write`` | Recommended | - |
 | replication_client | The IP address of the client connected to this backend. If this field is "unix", it indicates either that the client is connected via a Unix socket. | Any Str | Recommended | - |
+
+### postgresql.wal.full_page_images
+
+The number of WAL full page images generated.
+
+Requires PostgreSQL 14 or later.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| {image} | Sum | Int | Cumulative | true | Development |
+
+### postgresql.wal.generated
+
+The amount of WAL generated.
+
+Requires PostgreSQL 14 or later.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| By | Sum | Int | Cumulative | true | Development |
+
+### postgresql.wal.operation.count
+
+The number of WAL write and sync operations.
+
+Requires PostgreSQL 14 to 17.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| {operation} | Sum | Int | Cumulative | true | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| postgresql.wal.operation | The kind of WAL operation. A write hands WAL data to the operating system and a sync flushes it to disk. | Str: ``sync``, ``write`` | Recommended | - |
+
+### postgresql.wal.operation.time
+
+The time spent on WAL write and sync operations.
+
+Requires PostgreSQL 14 to 17. Stays 0 unless `track_wal_io_timing` is on.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| s | Sum | Double | Cumulative | true | Development |
+
+#### Attributes
+
+| Name | Description | Values | Requirement Level | Semantic Convention |
+| ---- | ----------- | ------ | ----------------- | ------------------- |
+| postgresql.wal.operation | The kind of WAL operation. A write hands WAL data to the operating system and a sync flushes it to disk. | Str: ``sync``, ``write`` | Recommended | - |
+
+### postgresql.wal.records
+
+The number of WAL records generated.
+
+Requires PostgreSQL 14 or later.
+
+| Unit | Metric Type | Value Type | Aggregation Temporality | Monotonic | Stability |
+| ---- | ----------- | ---------- | ----------------------- | --------- | --------- |
+| {record} | Sum | Int | Cumulative | true | Development |
 
 ## Default Events
 

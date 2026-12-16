@@ -119,12 +119,26 @@ all_set:
       attributes: ["postgresql.distance.function.name","db.namespace"]
     postgresql.wal.age:
       enabled: true
+    postgresql.wal.buffer.full:
+      enabled: true
     postgresql.wal.delay:
       enabled: true
       attributes: ["operation","replication_client"]
+    postgresql.wal.full_page_images:
+      enabled: true
+    postgresql.wal.generated:
+      enabled: true
     postgresql.wal.lag:
       enabled: true
       attributes: ["operation","replication_client"]
+    postgresql.wal.operation.count:
+      enabled: true
+      attributes: ["postgresql.wal.operation"]
+    postgresql.wal.operation.time:
+      enabled: true
+      attributes: ["postgresql.wal.operation"]
+    postgresql.wal.records:
+      enabled: true
   events:
     db.server.query_plan:
       enabled: true
@@ -273,12 +287,26 @@ reaggregate_set:
       attributes: []
     postgresql.wal.age:
       enabled: true
+    postgresql.wal.buffer.full:
+      enabled: true
     postgresql.wal.delay:
       enabled: true
       attributes: []
+    postgresql.wal.full_page_images:
+      enabled: true
+    postgresql.wal.generated:
+      enabled: true
     postgresql.wal.lag:
       enabled: true
       attributes: []
+    postgresql.wal.operation.count:
+      enabled: true
+      attributes: []
+    postgresql.wal.operation.time:
+      enabled: true
+      attributes: []
+    postgresql.wal.records:
+      enabled: true
   events:
     db.server.query_plan:
       enabled: true
@@ -427,12 +455,26 @@ none_set:
       attributes: ["postgresql.distance.function.name","db.namespace"]
     postgresql.wal.age:
       enabled: false
+    postgresql.wal.buffer.full:
+      enabled: false
     postgresql.wal.delay:
       enabled: false
       attributes: ["operation","replication_client"]
+    postgresql.wal.full_page_images:
+      enabled: false
+    postgresql.wal.generated:
+      enabled: false
     postgresql.wal.lag:
       enabled: false
       attributes: ["operation","replication_client"]
+    postgresql.wal.operation.count:
+      enabled: false
+      attributes: ["postgresql.wal.operation"]
+    postgresql.wal.operation.time:
+      enabled: false
+      attributes: ["postgresql.wal.operation"]
+    postgresql.wal.records:
+      enabled: false
   events:
     db.server.query_plan:
       enabled: false

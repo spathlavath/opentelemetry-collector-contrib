@@ -22,6 +22,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -2832,6 +2833,12 @@ func (m *mockClient) getMaxConnections(ctx context.Context) (int64, error) {
 	return args.Get(0).(int64), args.Error(1)
 }
 
+func (m *mockClient) getWalStats(ctx context.Context) (*walStats, error) {
+	args := m.Called(ctx)
+	s, _ := args.Get(0).(*walStats)
+	return s, args.Error(1)
+}
+
 func (m *mockClient) getLatestWalAgeSeconds(ctx context.Context) (int64, error) {
 	args := m.Called(ctx)
 	return args.Get(0).(int64), args.Error(1)
@@ -3261,6 +3268,18 @@ func TestScraperSkipsServerWideQueriesForDisabledMetrics(t *testing.T) {
 			mockMethod:     "getMaxConnections",
 		},
 		{
+			name: "getWalStats skipped when all WAL statistics metrics are disabled",
+			disableMetrics: func(cfg *Config) {
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalBufferFull.Enabled = false
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalFullPageImages.Enabled = false
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalGenerated.Enabled = false
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalOperationCount.Enabled = false
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalOperationTime.Enabled = false
+				cfg.MetricsBuilderConfig.Metrics.PostgresqlWalRecords.Enabled = false
+			},
+			mockMethod: "getWalStats",
+		},
+		{
 			name: "getReplicationStats skipped when data_delay and both wal lag metrics are disabled",
 			disableMetrics: func(cfg *Config) {
 				cfg.MetricsBuilderConfig.Metrics.PostgresqlReplicationDataDelay.Enabled = false
@@ -3432,6 +3451,10 @@ var queryGuards = []queryGuard{
 	{"functionCallsMetricsEnabled", (*postgreSQLScraper).functionCallsMetricsEnabled, []string{"PostgresqlFunctionCalls"}},
 	{"databaseLocksMetricsEnabled", (*postgreSQLScraper).databaseLocksMetricsEnabled, []string{"PostgresqlDatabaseLocks"}},
 	{"maxConnectionsMetricsEnabled", (*postgreSQLScraper).maxConnectionsMetricsEnabled, []string{"PostgresqlConnectionMax"}},
+	{"walStatsMetricsEnabled", (*postgreSQLScraper).walStatsMetricsEnabled, []string{
+		"PostgresqlWalBufferFull", "PostgresqlWalFullPageImages", "PostgresqlWalGenerated",
+		"PostgresqlWalOperationCount", "PostgresqlWalOperationTime", "PostgresqlWalRecords",
+	}},
 	{"walAgeMetricsEnabled", (*postgreSQLScraper).walAgeMetricsEnabled, []string{"PostgresqlWalAge"}},
 	{"databaseStatsMetricsEnabled", (*postgreSQLScraper).databaseStatsMetricsEnabled, []string{
 		"PostgresqlCommits", "PostgresqlRollbacks", "PostgresqlDeadlocks",
@@ -3949,4 +3972,465 @@ func TestServerEndpointUnresolvedOmitsAttributes(t *testing.T) {
 
 	_, ok = res.Attributes().Get("server.port")
 	assert.False(t, ok)
+}
+
+func newWalTestScraper(t *testing.T, enable func(*metadata.MetricsConfig)) *postgreSQLScraper {
+	t.Helper()
+	cfg := createDefaultConfig().(*Config)
+	enable(&cfg.MetricsBuilderConfig.Metrics)
+	scraper, err := newPostgreSQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, newDefaultClientFactory(cfg), newCache(1), newTTLCache[string](1, time.Second))
+	require.NoError(t, err)
+	return scraper
+}
+
+// emittedWalPoints returns "name" or "name/operation" mapped to the data point value.
+func emittedWalPoints(t *testing.T, scraper *postgreSQLScraper) map[string]float64 {
+	t.Helper()
+	got := map[string]float64{}
+	rms := scraper.mb.Emit().ResourceMetrics()
+	if rms.Len() == 0 {
+		return got
+	}
+	sms := rms.At(0).ScopeMetrics().At(0).Metrics()
+	for i := range sms.Len() {
+		m := sms.At(i)
+		var dps pmetric.NumberDataPointSlice
+		switch m.Type() {
+		case pmetric.MetricTypeGauge:
+			dps = m.Gauge().DataPoints()
+		case pmetric.MetricTypeSum:
+			dps = m.Sum().DataPoints()
+		default:
+			t.Fatalf("unexpected metric type %v", m.Type())
+		}
+		for j := range dps.Len() {
+			dp := dps.At(j)
+			key := m.Name()
+			if op, ok := dp.Attributes().Get("postgresql.wal.operation"); ok {
+				key += "/" + op.Str()
+			}
+			got[key] = max(dp.DoubleValue(), float64(dp.IntValue()))
+		}
+	}
+	return got
+}
+
+func TestCollectWalStats(t *testing.T) {
+	tests := []struct {
+		name     string
+		stats    *walStats
+		expected map[string]float64
+	}{
+		{
+			name: "with write and sync counters",
+			stats: &walStats{
+				records: 100, fullPageImages: 5, generatedBytes: 4096, buffersFull: 2,
+				hasIO: true, writes: 30, syncs: 20, writeSeconds: 1.5, syncSeconds: 0.5,
+			},
+			expected: map[string]float64{
+				"postgresql.wal.records":               100,
+				"postgresql.wal.full_page_images":      5,
+				"postgresql.wal.generated":             4096,
+				"postgresql.wal.buffer.full":           2,
+				"postgresql.wal.operation.count/sync":  20,
+				"postgresql.wal.operation.count/write": 30,
+				"postgresql.wal.operation.time/sync":   0.5,
+				"postgresql.wal.operation.time/write":  1.5,
+			},
+		},
+		{
+			name:  "without write and sync counters",
+			stats: &walStats{records: 100, fullPageImages: 5, generatedBytes: 4096, buffersFull: 2},
+			expected: map[string]float64{
+				"postgresql.wal.records":          100,
+				"postgresql.wal.full_page_images": 5,
+				"postgresql.wal.generated":        4096,
+				"postgresql.wal.buffer.full":      2,
+			},
+		},
+		{
+			name:     "no WAL statistics on this version",
+			stats:    nil,
+			expected: map[string]float64{},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := new(mockClient)
+			c.On("getWalStats", mock.Anything).Return(tc.stats, nil)
+			scraper := newWalTestScraper(t, func(m *metadata.MetricsConfig) {
+				m.PostgresqlWalBufferFull.Enabled = true
+				m.PostgresqlWalFullPageImages.Enabled = true
+				m.PostgresqlWalGenerated.Enabled = true
+				m.PostgresqlWalOperationCount.Enabled = true
+				m.PostgresqlWalOperationTime.Enabled = true
+				m.PostgresqlWalRecords.Enabled = true
+			})
+
+			var errs errsMux
+			scraper.collectWalStats(t.Context(), pcommon.NewTimestampFromTime(time.Now()), c, &errs)
+			require.NoError(t, errs.combine())
+			assert.Equal(t, tc.expected, emittedWalPoints(t, scraper))
+		})
+	}
+}
+
+func TestCollectWalStatsOnlyEnabledMetricEmitted(t *testing.T) {
+	c := new(mockClient)
+	c.On("getWalStats", mock.Anything).Return(&walStats{records: 7, generatedBytes: 9, hasIO: true, writes: 1}, nil)
+	scraper := newWalTestScraper(t, func(m *metadata.MetricsConfig) { m.PostgresqlWalRecords.Enabled = true })
+
+	var errs errsMux
+	scraper.collectWalStats(t.Context(), pcommon.NewTimestampFromTime(time.Now()), c, &errs)
+	require.NoError(t, errs.combine())
+	assert.Equal(t, map[string]float64{"postgresql.wal.records": 7}, emittedWalPoints(t, scraper))
+}
+
+func TestCollectWalStatsError(t *testing.T) {
+	c := new(mockClient)
+	c.On("getWalStats", mock.Anything).Return(nil, errors.New("some error"))
+	scraper := newWalTestScraper(t, func(m *metadata.MetricsConfig) { m.PostgresqlWalRecords.Enabled = true })
+
+	var errs errsMux
+	scraper.collectWalStats(t.Context(), pcommon.NewTimestampFromTime(time.Now()), c, &errs)
+	require.True(t, scrapererror.IsPartialScrapeError(errs.combine()))
+	assert.Empty(t, emittedWalPoints(t, scraper))
+}
+
+func TestGetWalStats(t *testing.T) {
+	tests := []struct {
+		version  string
+		query    string
+		row      []any
+		columns  []string
+		expected *walStats
+	}{
+		{
+			version: "13.9",
+			// no query is expected: the view does not exist
+			expected: nil,
+		},
+		{
+			version: "14.5",
+			query:   "wal_write_time / 1000.0",
+			columns: []string{"records", "fpi", "bytes", "full", "write", "sync", "wt", "st"},
+			row:     []any{100, 5, 4096, 2, 30, 20, 1.5, 0.5},
+			expected: &walStats{
+				records: 100, fullPageImages: 5, generatedBytes: 4096, buffersFull: 2,
+				hasIO: true, writes: 30, syncs: 20, writeSeconds: 1.5, syncSeconds: 0.5,
+			},
+		},
+		{
+			version: "17.2",
+			query:   "wal_write_time / 1000.0",
+			columns: []string{"records", "fpi", "bytes", "full", "write", "sync", "wt", "st"},
+			row:     []any{1, 0, 8, 0, 0, 0, 0.0, 0.0},
+			expected: &walStats{
+				records: 1, generatedBytes: 8, hasIO: true,
+			},
+		},
+		{
+			version:  "18.0",
+			query:    "FROM pg_stat_wal",
+			columns:  []string{"records", "fpi", "bytes", "full"},
+			row:      []any{100, 5, 4096, 2},
+			expected: &walStats{records: 100, fullPageImages: 5, generatedBytes: 4096, buffersFull: 2},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.version, func(t *testing.T) {
+			db, mockDB, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			c := &postgreSQLClient{client: db}
+
+			mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"server_version"}).AddRow(tc.version))
+			if tc.query != "" {
+				rows := sqlmock.NewRows(tc.columns)
+				vals := make([]driver.Value, len(tc.row))
+				for i, v := range tc.row {
+					vals[i] = v
+				}
+				mockDB.ExpectQuery("pg_stat_wal").WillReturnRows(rows.AddRow(vals...))
+			}
+
+			stats, err := c.getWalStats(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, stats)
+			require.NoError(t, mockDB.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestGetWalStatsQueryByVersion(t *testing.T) {
+	tests := []struct {
+		version string
+		pattern string
+		cols    int
+	}{
+		{version: "14.5", pattern: `(?s)wal_write, wal_sync, wal_write_time / 1000\.0, wal_sync_time / 1000\.0.*FROM pg_stat_wal`, cols: 8},
+		{version: "18.0", pattern: `(?s)^SELECT wal_records, wal_fpi, wal_bytes::bigint, wal_buffers_full FROM pg_stat_wal$`, cols: 4},
+	}
+	for _, tc := range tests {
+		t.Run(tc.version, func(t *testing.T) {
+			db, mockDB, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
+			require.NoError(t, err)
+			defer db.Close()
+			c := &postgreSQLClient{client: db}
+
+			mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.version))
+			cols := make([]string, tc.cols)
+			vals := make([]driver.Value, tc.cols)
+			for i := range cols {
+				cols[i] = "c"
+				vals[i] = 1
+			}
+			mockDB.ExpectQuery(tc.pattern).WillReturnRows(sqlmock.NewRows(cols).AddRow(vals...))
+
+			_, err = c.getWalStats(t.Context())
+			require.NoError(t, err)
+			require.NoError(t, mockDB.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestGetWalStatsErrors(t *testing.T) {
+	t.Run("version error", func(t *testing.T) {
+		db, mockDB, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+		c := &postgreSQLClient{client: db}
+		mockDB.ExpectQuery("SHOW server_version").WillReturnError(errors.New("connection refused"))
+
+		stats, err := c.getWalStats(t.Context())
+		require.Error(t, err)
+		assert.Nil(t, stats)
+	})
+	t.Run("query error", func(t *testing.T) {
+		db, mockDB, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+		c := &postgreSQLClient{client: db}
+		mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow("16.1"))
+		mockDB.ExpectQuery("pg_stat_wal").WillReturnError(errors.New("boom"))
+
+		stats, err := c.getWalStats(t.Context())
+		require.ErrorContains(t, err, "unable to query the WAL statistics")
+		assert.Nil(t, stats)
+	})
+	t.Run("scan error", func(t *testing.T) {
+		db, mockDB, err := sqlmock.New()
+		require.NoError(t, err)
+		defer db.Close()
+		c := &postgreSQLClient{client: db}
+		mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow("18.1"))
+		mockDB.ExpectQuery("pg_stat_wal").WillReturnRows(sqlmock.NewRows([]string{"a", "b", "c", "d"}).AddRow("x", 1, 1, 1))
+
+		stats, err := c.getWalStats(t.Context())
+		require.ErrorContains(t, err, "unable to query the WAL statistics")
+		assert.Nil(t, stats)
+	})
+}
+
+func metricNames(md pmetric.Metrics) map[string]bool {
+	names := map[string]bool{}
+	for i := range md.ResourceMetrics().Len() {
+		sms := md.ResourceMetrics().At(i).ScopeMetrics()
+		for j := range sms.Len() {
+			for k := range sms.At(j).Metrics().Len() {
+				names[sms.At(j).Metrics().At(k).Name()] = true
+			}
+		}
+	}
+	return names
+}
+
+// TestScraperWalMetrics runs the whole scrape with the WAL statistics metrics enabled and
+// checks what is emitted when the query succeeds, returns nothing or fails.
+func TestScraperWalMetrics(t *testing.T) {
+	statsEmitted := []string{
+		"postgresql.wal.buffer.full", "postgresql.wal.full_page_images",
+		"postgresql.wal.generated", "postgresql.wal.records",
+	}
+	ioEmitted := []string{"postgresql.wal.operation.count", "postgresql.wal.operation.time"}
+	withIO := &walStats{records: 10, fullPageImages: 1, generatedBytes: 2048, buffersFull: 3, hasIO: true, writes: 4, syncs: 5, writeSeconds: 0.5, syncSeconds: 0.25}
+	withoutIO := &walStats{records: 10, fullPageImages: 1, generatedBytes: 2048, buffersFull: 3}
+
+	tests := []struct {
+		name        string
+		stats       *walStats
+		statsErr    error
+		wantEmitted []string
+		wantAbsent  []string
+		wantPartial bool
+	}{
+		{
+			name: "PostgreSQL 14 to 17 with the query succeeding", stats: withIO,
+			wantEmitted: concatStrings(statsEmitted, ioEmitted),
+		},
+		{
+			name: "PostgreSQL 18 without write and sync counters", stats: withoutIO,
+			wantEmitted: statsEmitted, wantAbsent: ioEmitted,
+		},
+		{
+			name: "PostgreSQL 13 has no WAL statistics", stats: nil,
+			wantEmitted: []string{"postgresql.database.count"}, wantAbsent: concatStrings(statsEmitted, ioEmitted),
+		},
+		{
+			name:        "query failing emits no WAL metric but keeps the rest",
+			statsErr:    errors.New("unable to query the WAL statistics: boom"),
+			wantEmitted: []string{"postgresql.database.count"},
+			wantAbsent:  concatStrings(statsEmitted, ioEmitted),
+			wantPartial: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			factory := new(mockClientFactory)
+			factory.initMocks([]string{"otel"})
+			listClientAny, err := factory.getClient(t.Context(), defaultPostgreSQLDatabase)
+			require.NoError(t, err)
+			listClient := listClientAny.(*mockClient)
+			listClient.On("getWalStats", mock.Anything).Return(tc.stats, tc.statsErr)
+
+			cfg := createDefaultConfig().(*Config)
+			cfg.Databases = []string{"otel"}
+			m := &cfg.MetricsBuilderConfig.Metrics
+			m.PostgresqlWalBufferFull.Enabled = true
+			m.PostgresqlWalFullPageImages.Enabled = true
+			m.PostgresqlWalGenerated.Enabled = true
+			m.PostgresqlWalOperationCount.Enabled = true
+			m.PostgresqlWalOperationTime.Enabled = true
+			m.PostgresqlWalRecords.Enabled = true
+
+			scraper, err := newPostgreSQLScraper(receivertest.NewNopSettings(metadata.Type), cfg, factory, newCache(1), newTTLCache[string](1, time.Second))
+			require.NoError(t, err)
+
+			md, err := scraper.scrape(t.Context())
+			if tc.wantPartial {
+				require.True(t, scrapererror.IsPartialScrapeError(err), "expected a partial scrape error, got %v", err)
+				assert.ErrorContains(t, err, "unable to query the WAL statistics")
+			} else {
+				require.NoError(t, err)
+			}
+
+			got := metricNames(md)
+			for _, name := range tc.wantEmitted {
+				assert.True(t, got[name], "expected %s to be emitted", name)
+			}
+			for _, name := range tc.wantAbsent {
+				assert.False(t, got[name], "expected %s not to be emitted", name)
+			}
+		})
+	}
+}
+
+func concatStrings(lists ...[]string) []string {
+	var out []string
+	for _, l := range lists {
+		out = append(out, l...)
+	}
+	return out
+}
+
+// TestGetWalStatsVersions checks which query runs for each version string.
+func TestGetWalStatsVersions(t *testing.T) {
+	tests := []struct {
+		version string
+		want    string // "none", "full" or "short"
+	}{
+		{"9.6.24", "none"},
+		{"12.20", "none"},
+		{"13.0", "none"},
+		{"13.15", "none"},
+		{"14.0", "full"},
+		{"14.20", "full"},
+		{"15.5", "full"},
+		{"16.4", "full"},
+		{"17.0", "full"},
+		{"17.7", "full"},
+		{"18.0", "short"},
+		{"18.3", "short"},
+		{"19.0", "short"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.version, func(t *testing.T) {
+			db, mockDB, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherRegexp))
+			require.NoError(t, err)
+			defer db.Close()
+			c := &postgreSQLClient{client: db}
+
+			mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.version))
+			switch tc.want {
+			case "full":
+				mockDB.ExpectQuery(`wal_write, wal_sync, wal_write_time / 1000\.0, wal_sync_time / 1000\.0`).
+					WillReturnRows(sqlmock.NewRows([]string{"a", "b", "c", "d", "e", "f", "g", "h"}).AddRow(1, 2, 3, 4, 5, 6, 0.5, 0.25))
+			case "short":
+				mockDB.ExpectQuery(`^SELECT wal_records, wal_fpi, wal_bytes::bigint, wal_buffers_full FROM pg_stat_wal$`).
+					WillReturnRows(sqlmock.NewRows([]string{"a", "b", "c", "d"}).AddRow(1, 2, 3, 4))
+			}
+
+			stats, err := c.getWalStats(t.Context())
+			require.NoError(t, err)
+			switch tc.want {
+			case "none":
+				assert.Nil(t, stats)
+			case "full":
+				require.NotNil(t, stats)
+				assert.True(t, stats.hasIO)
+				assert.Equal(t, int64(5), stats.writes)
+				assert.InDelta(t, 0.5, stats.writeSeconds, 0)
+			case "short":
+				require.NotNil(t, stats)
+				assert.False(t, stats.hasIO)
+				assert.Equal(t, int64(4), stats.buffersFull)
+			}
+			require.NoError(t, mockDB.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestGetWalStatsBadVersion(t *testing.T) {
+	for _, version := range []string{"", "abc", "14", "beta"} {
+		t.Run("version "+version, func(t *testing.T) {
+			db, mockDB, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			c := &postgreSQLClient{client: db}
+
+			mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(version))
+			stats, err := c.getWalStats(t.Context())
+			require.Error(t, err)
+			assert.Nil(t, stats)
+			require.NoError(t, mockDB.ExpectationsWereMet())
+		})
+	}
+}
+
+func TestGetWalStatsQueryErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		err     error
+	}{
+		{"missing view on 14", "14.5", &pq.Error{Code: "42P01", Message: `relation "pg_stat_wal" does not exist`}},
+		{"missing column on 18", "18.0", &pq.Error{Code: "42703", Message: `column "wal_write" does not exist`}},
+		{"permission denied", "16.1", &pq.Error{Code: "42501", Message: "permission denied for view pg_stat_wal"}},
+		{"connection lost", "17.0", errors.New("read tcp 127.0.0.1:5432: connection reset by peer")},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			db, mockDB, err := sqlmock.New()
+			require.NoError(t, err)
+			defer db.Close()
+			c := &postgreSQLClient{client: db}
+
+			mockDB.ExpectQuery("SHOW server_version").WillReturnRows(sqlmock.NewRows([]string{"v"}).AddRow(tc.version))
+			mockDB.ExpectQuery("pg_stat_wal").WillReturnError(tc.err)
+			stats, err := c.getWalStats(t.Context())
+			require.ErrorContains(t, err, "unable to query the WAL statistics")
+			require.ErrorIs(t, err, tc.err)
+			assert.Nil(t, stats)
+		})
+	}
 }
